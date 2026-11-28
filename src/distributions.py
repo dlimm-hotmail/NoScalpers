@@ -1,22 +1,22 @@
-from math import exp
+from math import exp, pi, sqrt
 from typing import List, Dict
 import numpy as np
 from src.types import Agent
 
 
 # ---- Line entry ----
-def rolls_to_join(rng: np.random.Generator, msrp: float, params: dict) -> bool:
-    willingness = rng.normal(msrp + params["wtp_mean_offset_dollars"],
-                             params["wtp_std_dollars"])
-    residual = willingness - msrp
+def join_probability(rng: np.random.Generator, msrp: float, checkout_price: float,
+                     params: dict) -> float:
+    # Logistic scale chosen to preserve the configured standard deviation.
+    willingness = rng.logistic(msrp + params["wtp_mean_offset_dollars"],
+                               params["wtp_std_dollars"] * sqrt(3) / pi)
+    residual = checkout_price - willingness
     logit = params["logit_intercept"] + params["logit_slope_per_dollar"] * residual
     # Evaluate the sigmoid without overflowing on extreme residuals.
     if logit >= 0:
-        probability = 1 / (1 + exp(-logit))
-    else:
-        odds = exp(logit)
-        probability = odds / (1 + odds)
-    return bool(rng.random() < probability)
+        return 1 / (1 + exp(-logit))
+    odds = exp(logit)
+    return odds / (1 + odds)
 
 
 def sample_consumer_type(rng, cfg):
@@ -67,7 +67,7 @@ def sample_desired_budgeted(rng, cfg, budget, priority, ctype):
         want = _sample_qty(rng, sku, ctype)   # <-- was: _sample_qty(rng, sku)
         if want <= 0:
             continue
-        price = cfg["sku_prices"].get(sku, 1)
+        price = cfg["sku_checkout_prices"][sku]
         if want * price <= rem:
             desired[sku] = want
             rem -= want * price

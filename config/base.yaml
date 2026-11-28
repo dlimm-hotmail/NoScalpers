@@ -46,20 +46,21 @@ ticket_window_end: 9
 # One collector and one scalper attempt per interval, until store closing.
 lineup_start_hour: 1
 lineup_interval_minutes: 10
-lineup_reference_sku: ETB
-# WTP ~ Normal(MSRP + mean offset, standard deviation).
-# Join probability = sigmoid(intercept + slope * (WTP - MSRP)).
-# Negative slopes make positive residuals less likely to join.
+# WTP follows a logistic distribution centered at MSRP plus the mean offset.
+# wtp_std_dollars controls the spread of willingness-to-pay draws.
+# Join probability = sigmoid(intercept + slope * (checkout price - WTP)).
+# Each candidate rolls once against the average probability across all SKUs.
+# Negative slopes reduce join probability as checkout prices rise.
 collector_lineup:
-  wtp_mean_offset_dollars: 0
+  wtp_mean_offset_dollars: 10
   wtp_std_dollars: 10
-  logit_intercept: 0
-  logit_slope_per_dollar: -0.15
+  logit_intercept: 1.0986122886681098  # 75% at MSRP
+  logit_slope_per_dollar: -0.04394449154672439  # 50% at $25 above MSRP
 scalper_lineup:
-  wtp_mean_offset_dollars: 0
+  wtp_mean_offset_dollars: 10
   wtp_std_dollars: 15
-  logit_intercept: -1
-  logit_slope_per_dollar: -0.25
+  logit_intercept: 0.4054651081081644  # 60% at MSRP
+  logit_slope_per_dollar: -0.016218604324326576  # 50% at $25 above MSRP
 
 # === Consumer Types (partner tunes these) ===
 consumer_type_weights: {hardcore: 0.20, enthusiast: 0.50, budget: 0.30}
@@ -75,8 +76,16 @@ consumer_priorities:
 # scalpers share the hardcore priority vector
 scalper_priority: [UPC, ETB, Bundle, Tin]
 
-# === SKU MSRP (also the simulated checkout price) ===
+# === SKU MSRP (reference for willingness to pay and resale pricing) ===
 sku_prices:
+  ETB: 59.99
+  Tin: 9.99
+  Bundle: 29.99
+  UPC: 179.99
+  Single: 4.99
+
+# === Store checkout prices (actual prices paid in the store) ===
+sku_checkout_prices:
   ETB: 59.99
   Tin: 9.99
   Bundle: 29.99
@@ -90,7 +99,7 @@ sku_supply:
   Bundle: [40, 60]
   UPC: [30, 50]
   Single: [120, 150]
-city_population: 4510000
+city_population: 21000
 
 # === Purchase Interaction Time ===
 interaction_time_min: 1
@@ -104,10 +113,12 @@ scalper_sell_through:
   Bundle: 100
   UPC: 100
   Single: 0
-# === Collusion: networked scalpers inherit the earliest member's queue timing ===
-collusion_enabled: true
+# === Collusion: collectors can move 1–3 followers up from anywhere in line.
+# Scalper groups have 3–6 followers and form only in the first third of the line.
+collusion_enabled: false
 # Network membership probabilities at the same population endpoints.
 scalper_network_prob: [0.05, 0.75]
+collector_network_prob: [0.01, 0.11]
 
 # how aggressively each scalper attacks each SKU, as a fraction of that SKU's
 # sell-through ceiling, drawn per scalper (gives variance without flat qcap)

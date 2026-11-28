@@ -6,12 +6,13 @@ def run_secondary_market(scalpers: List[Agent], consumers: List[Agent],
                          cfg: dict) -> Dict[str, float]:
     """Match scalper asking prices to consumer desperation prices.
     Returns resale revenue, realized profit, and transaction counts."""
-    sku_prices = cfg["sku_prices"]
+    msrps = cfg["sku_prices"]
+    checkout_prices = cfg["sku_checkout_prices"]
     # Build scalper offers: (sku, ask_price)
     offers: Dict[str, List[float]] = {}
     for a in scalpers:
         for sku, qty in a.items_purchased.items():
-            ask = sku_prices[sku] * (1 + a.markup)
+            ask = msrps[sku] * (1 + a.markup)
             offers.setdefault(sku, []).extend([ask] * qty)
     # Build consumer wants: (sku, desperation_price)
     wants: Dict[str, List[float]] = {}
@@ -35,7 +36,7 @@ def run_secondary_market(scalpers: List[Agent], consumers: List[Agent],
         for bid in bids:
             if i < len(asks) and bid >= asks[i]:
                 revenue += asks[i]
-                profit += asks[i] - sku_prices[sku] - transaction_cost
+                profit += asks[i] - checkout_prices[sku] - transaction_cost
                 txns += 1
                 i += 1
     return {"secondary_revenue": revenue,

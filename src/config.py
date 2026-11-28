@@ -26,8 +26,9 @@ DEFAULTS = {
 }
 
 # Structural keys that MUST be present (no sensible default).
-REQUIRED = {"sku_prices", "sku_supply", "city_population", "lineup_start_hour", "lineup_interval_minutes",
-            "lineup_reference_sku", "collector_lineup", "scalper_lineup", "scalper_network_prob"}
+REQUIRED = {"sku_prices", "sku_checkout_prices", "sku_supply", "city_population", "lineup_start_hour", "lineup_interval_minutes",
+            "collector_lineup", "scalper_lineup", "scalper_network_prob",
+            "collector_network_prob"}
 
 
 def _read_yaml(path: str) -> dict:
@@ -41,7 +42,7 @@ def load_config(scenario_path: str = None) -> dict:
     cfg.update(_read_yaml(BASE_PATH))
     if scenario_path:
         scenario = _read_yaml(scenario_path)
-        for key in ("collector_lineup", "scalper_lineup"):
+        for key in ("collector_lineup", "scalper_lineup", "sku_checkout_prices"):
             if key in scenario:
                 scenario[key] = {**cfg[key], **scenario[key]}
         cfg.update(scenario)
@@ -58,7 +59,8 @@ def build_skus(cfg: dict, rng: Generator | None = None) -> List[Sku]:
     if rng is None:
         rng = default_rng()
     skus = []
-    for sku_id, price in cfg["sku_prices"].items():
+    for sku_id in cfg["sku_prices"]:
+        price = cfg["sku_checkout_prices"][sku_id]
         stock = cfg["sku_supply"][sku_id]
         if isinstance(stock, (list, tuple)):
             mean = population_scaled_value(cfg["city_population"], stock)
@@ -69,21 +71,26 @@ def build_skus(cfg: dict, rng: Generator | None = None) -> List[Sku]:
 
 def sku_priority(cfg: dict) -> List[str]:
     return sorted(cfg["sku_prices"].keys(),
-                  key=lambda s: cfg["sku_prices"][s], reverse=True)
+                  key=lambda s: cfg["sku_checkout_prices"][s], reverse=True)
 
 
 def validate(cfg: dict) -> None:
     missing = REQUIRED - set(cfg)
     if missing:
         raise KeyError(f"config missing structural keys: {missing}")
+    if not cfg["sku_prices"]:
+        raise ValueError("sku_prices must contain at least one product")
+    for sku_id in cfg["sku_prices"]:
+        price = cfg["sku_checkout_prices"].get(sku_id)
+        if price is None or not isfinite(price) or price <= 0:
+            raise ValueError(f"sku_checkout_prices.{sku_id} must be positive and finite")
     population = cfg["city_population"]
     if type(population) is not int or not MIN_CITY_POPULATION <= population <= MAX_CITY_POPULATION:
         raise ValueError("city_population must be a whole number from 20,000 to 9,000,000")
-    network_prob = cfg["scalper_network_prob"]
-    if len(network_prob) != 2 or not all(0 <= p <= 1 for p in network_prob):
-        raise ValueError("scalper_network_prob must have two probabilities between 0 and 1")
-    if cfg["lineup_reference_sku"] not in cfg["sku_prices"]:
-        raise ValueError("lineup_reference_sku must name a configured SKU")
+    for key in ("scalper_network_prob", "collector_network_prob"):
+        network_prob = cfg[key]
+        if len(network_prob) != 2 or not all(0 <= p <= 1 for p in network_prob):
+            raise ValueError(f"{key} must have two probabilities between 0 and 1")
     interval = cfg["lineup_interval_minutes"]
     if not isfinite(interval) or interval <= 0:
         raise ValueError("lineup_interval_minutes must be positive and finite")

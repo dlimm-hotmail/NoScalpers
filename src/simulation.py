@@ -3,7 +3,7 @@ from math import ceil
 import numpy as np
 from src.types import Agent
 from src.config import build_skus, population_scaled_value, validate
-from src.distributions import (rolls_to_join, sample_consumer_type,
+from src.distributions import (join_probability, sample_consumer_type,
                                get_consumer_budget, get_priority,
                                sample_desired_budgeted, sample_desperation,
                                sample_party, sample_patience, sample_markup)
@@ -44,22 +44,50 @@ def _make_agent(aid, atype, rng, cfg, arrival_hour, supply_snapshot):
 
 
 def _sample_line(cfg, rng, supply_snapshot):
-    msrp = cfg["sku_prices"][cfg["lineup_reference_sku"]]
+    prices = [(msrp, cfg["sku_checkout_prices"][sku])
+              for sku, msrp in cfg["sku_prices"].items()]
     start = float(cfg["lineup_start_hour"])
     duration_min = (cfg["store_close_hour"] - start) * 60
     interval = cfg["lineup_interval_minutes"]
     entrants = []
     for slot in range(ceil(duration_min / interval)):
         arrival_hour = start + slot * interval / 60
-        joined = [atype for atype, key in (
-            ("consumer", "collector_lineup"), ("scalper", "scalper_lineup")
-        ) if rolls_to_join(rng, msrp, cfg[key])]
+        joined = []
+        for atype, key in (("consumer", "collector_lineup"), ("scalper", "scalper_lineup")):
+            probability = sum(join_probability(rng, msrp, checkout, cfg[key])
+                              for msrp, checkout in prices) / len(prices)
+            if rng.random() < probability:
+                joined.append(atype)
         if len(joined) == 2 and rng.random() < 0.5:
             joined.reverse()
         for atype in joined:
             entrants.append(_make_agent(f"{atype}-{slot}", atype, rng, cfg,
                                         arrival_hour, supply_snapshot))
     return entrants
+
+
+def _apply_network(pending, eligible, agent_type, probability, follower_limits, rng):
+    candidates = [agent for agent in eligible
+                  if agent.agent_type == agent_type and rng.random() < probability]
+    minimum, maximum = follower_limits
+    if len(candidates) < minimum + 1:
+        return pending
+
+    anchor, *followers = candidates[:maximum + 1]
+    anchor.networked = True
+    for agent in followers:
+        agent.networked = True
+        agent.effective_arrival = anchor.effective_arrival
+        agent.enter_time = anchor.enter_time
+
+    follower_ids = {agent.agent_id for agent in followers}
+    reordered = []
+    for agent in pending:
+        if agent.agent_id not in follower_ids:
+            reordered.append(agent)
+        if agent is anchor:
+            reordered.extend(followers)
+    return reordered
 
 
 def run_one(cfg: dict, seed: int):
@@ -93,25 +121,20 @@ def run_one(cfg: dict, seed: int):
     for a in agents:
         a.enter_time = -1.0 if present(a) else max(0.0, (a.arrival_time - open_h) * 60)
 
-    # Networked scalpers inherit the earliest network member's queue timing.
-    if cfg.get("collusion_enabled", False):
-        p_net = population_scaled_value(cfg["city_population"], cfg["scalper_network_prob"])
-        sc = [a for a in agents if a.agent_type == "scalper"]
-        for a in sc:
-            a.networked = bool(rng.random() < p_net)
-        net = [a for a in sc if a.networked]
-        if net:
-            anchor = min(net, key=lambda a: a.arrival_time)   # the sentry
-            for a in net:
-                if a is not anchor:
-                    a.effective_arrival = anchor.arrival_time
-                    a.enter_time = anchor.enter_time            # inherit ticket presence
     pending = sorted(agents, key=lambda a: (a.enter_time, a.effective_arrival, a.arrival_time))
     if mode == "random_time" and cfg.get("ticket_assignment") == "random":
         front = [a for a in pending if a.enter_time < 0]
         back  = [a for a in pending if a.enter_time >= 0]
-        rng.shuffle(front)        # lottery breaks the held-spot clustering
+        rng.shuffle(front)
         pending = front + back
+
+    if cfg.get("collusion_enabled", False):
+        population = cfg["city_population"]
+        collector_prob = population_scaled_value(population, cfg["collector_network_prob"])
+        scalper_prob = population_scaled_value(population, cfg["scalper_network_prob"])
+        pending = _apply_network(pending, pending, "consumer", collector_prob, (1, 3), rng)
+        first_third = pending[:len(pending) // 3]
+        pending = _apply_network(pending, first_third, "scalper", scalper_prob, (3, 6), rng)
 
     waitlist = Waitlist()
     current_time = 0.0
