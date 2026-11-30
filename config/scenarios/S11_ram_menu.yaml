@@ -1,0 +1,55 @@
+# config/scenarios/S11_ram_menu.yaml
+# Random Antiterrorism Measures (RAM) Menu:
+# Store draws `ram_n_active` compatible mechanisms at store opening (9:00 AM).
+# Overnight campers (1:00 AM - 8:59 AM) do not know which profile will fire.
+
+collusion_enabled: true
+
+# Base state (all mechanisms start OFF; active RAMs toggle them ON at opening)
+ticket_distribution_mode: "arrival"
+ticket_assignment: "sequential"
+spend_cap_enabled: false
+per_sku_qty_limit_enabled: false
+total_qty_limit_enabled: false
+cooldown_enabled: false
+app_coupon_enabled: false
+
+# === RAM Policy Controls ===
+ram_enabled: true
+ram_n_active: 2                 # Number of RAMs drawn per store opening (sweep 1, 2, 3)
+
+# Candidate RAM Menu (toggle enabled: true/false after Stage 1 screening)
+ram_menu:
+  lottery:
+    enabled: true
+
+  spend_cap:
+    enabled: true
+    dollars_range: [150, 300]
+
+  cooldown:
+    enabled: true
+    increment_range: [5, 20]
+
+  per_sku_limit:
+    enabled: true
+    qty_range: [1, 3]
+
+  total_qty_limit:
+    enabled: true
+    qty_range: [4, 10]
+
+  app_coupon:
+    enabled: true               # Set false to compare queue/cap RAMs without two-tier pricing
+    markup_mult: 2.0            # 2.0x MSRP shelf price (100% markup)
+    discount_pct: 0.50          # 50% off loyalty coupon -> brings Tier 1 back to 1.0x MSRP
+    qty_n: 1                    # Units per account allowed at 1.0x MSRP
+    max_qty_m: 3                # Total units allowed per account (remaining M-N at 2.0x MSRP)
+
+# Mutually exclusive pairs (populate from Stage 1 pairwise friction screening)
+ram_excluded_pairs:
+  - ["spend_cap", "cooldown"]   # Example toxic stack: high checkout friction on collectors
+
+# === Scalper Deterrence Evaluation Parameters ===
+scalper_min_hourly_wage: 20.0   # w_min ($/hr): drops yielding less count toward deterrence fail rate
+scalper_risk_aversion: 0.005    # lambda in CE utility: mean_profit - (lambda / 2) * var_profit

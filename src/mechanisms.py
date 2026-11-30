@@ -51,7 +51,7 @@ def per_sku_limit(agent: Agent, cfg: dict) -> int:
 def total_qty_limit(agent: Agent, cfg: dict) -> int:
     if not cfg.get("total_qty_limit_enabled", False):
         return 10 ** 9
-    return int(cfg["total_qty_limit"])
+    return int(cfg.get("total_qty_limit", 10 ** 9)) * authority_multiplier(agent, cfg)
 
 
 def min_cooloff_wait(agent: Agent, cfg: dict) -> float:
@@ -69,3 +69,41 @@ def timeout_wait_for_nth_item(item_number: int, free_allowance: int,
     if item_number <= free_allowance:
         return 0.0
     return (item_number - free_allowance) * increment
+
+
+# Update the top of next_unit_price_and_limit in src/mechanisms.py
+def next_unit_price_and_limit(agent: Agent, sku_id: str, base_msrp: float,
+                              cfg: dict) -> tuple[float, int]:
+    """Return (marginal_unit_price, max_units_at_this_tier) for the agent's next purchase."""
+    exempt_skus = set(cfg.get("app_coupon_exempt_skus", ["Single"]))
+    if not cfg.get("app_coupon_enabled", False) or sku_id in exempt_skus:
+        return base_msrp, 10 ** 9
+
+    # ID-verified account rule: strictly 1x per verified account (no physical headcount multiplier)
+    n_coupon = int(cfg.get("app_coupon_qty_n", 1))
+    m_total = int(cfg.get("app_coupon_max_qty_m", 3))
+    already_bought = agent.items_purchased.get(sku_id, 0)
+
+    if already_bought >= m_total:
+        return base_msrp, 0
+
+    if already_bought < n_coupon:
+        # Tier 1: 50% off a 100% markup -> 1.0x MSRP
+        shelf = base_msrp * float(cfg.get("app_coupon_markup_mult", 2.0))
+        tier1_price = shelf * (1.0 - float(cfg.get("app_coupon_discount_pct", 0.50)))
+        return tier1_price, n_coupon - already_bought
+
+    # Tier 2: Full markup for units N+1 .. M (marginal decision per unit)
+    tier2_price = base_msrp * float(cfg.get("app_coupon_markup_mult", 2.0))
+
+    if agent.agent_type == "consumer":
+        if tier2_price > agent.desperation_price.get(sku_id, 0.0):
+            return tier2_price, 0
+    else:
+        # Marginal check: scalper only buys if this specific unit yields positive net profit
+        tx_cost = float(cfg.get("scalper_transaction_cost", 8.0))
+        expected_resale = base_msrp * (1.0 + agent.markup)
+        if (expected_resale - tier2_price - tx_cost) <= 0.0:
+            return tier2_price, 0
+
+    return tier2_price, m_total - already_bought

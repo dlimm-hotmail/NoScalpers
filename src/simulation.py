@@ -1,6 +1,7 @@
 from typing import List
 from math import ceil
 import numpy as np
+from src.ram import sample_store_rams
 from src.types import Agent
 from src.config import build_skus, population_scaled_value, validate
 from src.distributions import (join_probability, sample_consumer_type,
@@ -9,7 +10,8 @@ from src.distributions import (join_probability, sample_consumer_type,
                                sample_party, sample_patience, sample_markup)
 from src.waitlist import Waitlist
 from src.mechanisms import (turn_cap, turn_max_for_sku, min_cooloff_wait,
-                            total_qty_limit)
+                            total_qty_limit, next_unit_price_and_limit)
+from src.ram import sample_store_rams
 from src.scalper_behavior import pick_behavior, build_desired
 
 
@@ -103,6 +105,9 @@ def run_one(cfg: dict, seed: int):
     consumers = [a for a in agents if a.agent_type == "consumer"]
     scalpers = [a for a in agents if a.agent_type == "scalper"]
 
+    # Store opens: reveal today's randomized RAM profile
+    cfg, active_rams = sample_store_rams(cfg, rng)
+
     mode = cfg.get("ticket_distribution_mode", "arrival")
     event_time = None
     if mode == "random_time":
@@ -139,28 +144,31 @@ def run_one(cfg: dict, seed: int):
     waitlist = Waitlist()
     current_time = 0.0
     pi = 0
-
+    step = 0
     while pi < len(pending) or not waitlist.is_empty():
-        # 1. Admit arrivals whose enter_time has arrived (append to back)
+        step += 1
         while pi < len(pending) and pending[pi].enter_time <= current_time:
             waitlist.add(pending[pi], current_time)
             pi += 1
 
-        # 2. Serve the first agent in position order whose timer has opened.
-        #    Gated agents (timer not open) keep their position and are skipped;
-        #    people behind them get served instead.
+        if cfg.get("debug_service_order", False):
+            q_info = [(a.agent_id, getattr(a, "earliest_serve_time", "MISSING")) for a in waitlist._q]
+            print(f"--- STEP {step} | clock={current_time} | pi={pi}/{len(pending)} | queue={q_info}")
+
         agent = waitlist.first_ready(current_time)
 
-        # ---- None guard MUST come before anything touches agent ----
         if agent is None:
-            # nobody ready: advance clock to next arrival or next timer opening
             candidates = []
             if pi < len(pending):
                 candidates.append(pending[pi].enter_time)
             nxt = waitlist.min_eligible(current_time)
             if nxt is not None:
                 candidates.append(nxt)
+            if cfg.get("debug_service_order", False):
+                print(f"    [agent is None] nxt={nxt} candidates={candidates}")
             if not candidates:
+                if cfg.get("debug_service_order", False):
+                    print("    [BREAKING OUT OF LOOP]")
                 break
             current_time = max(current_time, min(candidates))
             continue
@@ -201,17 +209,21 @@ def run_one(cfg: dict, seed: int):
             sku = skus_by_id[sku_id]
             if sku.remaining <= 0:
                 continue
-            if remaining_cap < sku.retail_price:
+            unit_price, tier_cap = next_unit_price_and_limit(
+                agent, sku_id, sku.retail_price, cfg
+            )
+            if tier_cap <= 0 or remaining_cap < unit_price:
                 continue
-            afford = int(remaining_cap // sku.retail_price)
+            afford = int(remaining_cap // unit_price)
             sku_max = turn_max_for_sku(agent, sku_id, cfg)   # per-SKU, dict-aware
             can = min(want, afford, sku.remaining, sku_max,
-                      tot_lim - total_this_turn)
+                      tier_cap, tot_lim - total_this_turn)
             if can <= 0:
                 continue
             agent.items_purchased[sku_id] = agent.items_purchased.get(sku_id, 0) + can
+            agent.unit_costs_by_sku.setdefault(sku_id, []).extend([unit_price] * can)
             sku.remaining -= can
-            remaining_cap -= can * sku.retail_price
+            remaining_cap -= can * unit_price
             total_this_turn += can
 
         if cfg.get("debug_purchase_log", False):
@@ -234,9 +246,14 @@ def run_one(cfg: dict, seed: int):
         can_progress = False
         for sku_id in priority:
             if agent.desired.get(sku_id, 0) - agent.items_purchased.get(sku_id, 0) > 0:
-                if skus_by_id[sku_id].remaining > 0 and budget_left >= skus_by_id[sku_id].retail_price:
-                    can_progress = True
-                    break
+                sku = skus_by_id[sku_id]
+                if sku.remaining > 0:
+                    next_price, tier_cap = next_unit_price_and_limit(
+                        agent, sku_id, sku.retail_price, cfg
+                    )
+                    if tier_cap > 0 and budget_left >= next_price:
+                        can_progress = True
+                        break
 
         if agent.still_wants() and can_progress and \
            agent.total_time_in_store_min() <= agent.patience_ceiling_min:
@@ -250,8 +267,12 @@ def run_one(cfg: dict, seed: int):
             agent.last_ready_time = current_time + cooloff
             agent.cumulative_internal_wait_min += cooloff
         else:
+            if cfg.get("debug_service_order", False):
+                print(f"    [REMOVING {agent.agent_id}] before={[a.agent_id for a in waitlist._q]}")
             waitlist.remove(agent)
+            if cfg.get("debug_service_order", False):
+                print(f"    [AFTER REMOVE] after={[a.agent_id for a in waitlist._q]}")
             agent.exited = True
 
     return {"consumers": consumers, "scalpers": scalpers, "skus": skus,
-            "final_clock": current_time}
+            "final_clock": current_time, "active_rams": active_rams}

@@ -124,7 +124,7 @@ collector_network_prob: [0.01, 0.11]
 # sell-through ceiling, drawn per scalper (gives variance without flat qcap)
 scalper_demand_share: [1.00, 1.00]
 # personal credit limit (the $ cap that binds independently of store cap)
-scalper_credit_min: 10000
-scalper_credit_max: 10000
+scalper_credit_min: 100000
+scalper_credit_max: 100000
 # behavior mix (baseline = all A; we'll sweep B/C later)
 scalper_behavior_weights: {A: 1.0, B: 0.0, C: 0.0}

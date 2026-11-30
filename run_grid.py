@@ -19,6 +19,7 @@ SCENARIOS = [
     "T_cooldown_only",
     "T_per_sku_only",
     "T_total_only",
+    "S11_ram_menu",
 ]
 
 SEEDS = 30
@@ -28,14 +29,25 @@ def run_scenario(path: str, seeds: int = SEEDS) -> dict:
     cfg = load_config(path)
     validate(cfg)
     agg = {}
+    w_min = float(cfg.get("scalper_min_hourly_wage", 20.0))
+    lam = float(cfg.get("scalper_risk_aversion", 0.005))
+
     for s in range(seeds):
         sim = run_one(cfg, seed=s)
         m = compute_metrics(sim["consumers"], sim["scalpers"], sim["skus"], cfg)
         m["this_store_rate"] = this_store_rate(sim["scalpers"])
         m["displacement_factor"] = displacement_factor(cfg, m["this_store_rate"])
+        hourly_rate = m["scalper_profit"] / max(0.01, m["scalper_hours"] / max(1, len(sim["scalpers"])))
+        m["deterrence_fail_rate"] = 1.0 if hourly_rate < w_min else 0.0
         for k, v in m.items():
             agg.setdefault(k, []).append(v)
-    return {k: sum(v) / len(v) for k, v in agg.items()}
+
+    out = {k: sum(v) / len(v) for k, v in agg.items()}
+    profits = agg.get("scalper_profit", [0.0])
+    mean_p = out["scalper_profit"]
+    var_p = sum((p - mean_p) ** 2 for p in profits) / max(1, len(profits))
+    out["scalper_ce_utility"] = mean_p - 0.5 * lam * var_p
+    return out
 
 
 def main():
@@ -58,6 +70,8 @@ def main():
         ("Patience Exits", "patience_exits", ".0f"),
         ("Scalper Rate", "this_store_rate", ".2f"),
         ("Displacement", "displacement_factor", ".3f"),
+        ("Deter Fail", "deterrence_fail_rate", ".3f"),
+        ("CE Utility", "scalper_ce_utility", ".2f"),
     ]
 
     header = f"{'Scenario':<28}" + "".join(f"{c[0]:>14}" for c in cols)

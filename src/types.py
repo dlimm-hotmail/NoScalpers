@@ -42,9 +42,11 @@ class Agent:
     waitlist_position: int = 0
     time_entered_queue: float = 0.0 # process-time of most recent enqueue
 
+    # Inside Agent in src/types.py
     # Purchase state
     turns_completed: int = 0
     items_purchased: Dict[str, int] = field(default_factory=dict)  # sku_id -> qty bought
+    unit_costs_by_sku: Dict[str, List[float]] = field(default_factory=dict)  # sku_id -> list of marginal $ paid per unit
 
     # Friction tracking
     cumulative_internal_wait_min: float = 0.0
@@ -66,9 +68,13 @@ class Agent:
                 + self.cumulative_external_wait_min
                 + self.cumulative_interaction_min)
 
-    def total_spend(self, sku_prices: Dict[str, float]) -> float:
-        return sum(self.items_purchased.get(s, 0) * p
-                   for s, p in sku_prices.items())
+    def total_spend(self, sku_prices: Dict[str, float] = None) -> float:
+        if self.unit_costs_by_sku:
+            return sum(sum(costs) for costs in self.unit_costs_by_sku.values())
+        if sku_prices:
+            return sum(self.items_purchased.get(s, 0) * p
+                       for s, p in sku_prices.items())
+        return 0.0
 
     def total_units(self) -> int:
         return sum(self.items_purchased.values())
