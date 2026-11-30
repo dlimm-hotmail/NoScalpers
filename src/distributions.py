@@ -1,4 +1,4 @@
-from math import exp, pi, sqrt
+from math import exp, log, pi, sqrt
 from typing import List, Dict
 import numpy as np
 from src.types import Agent
@@ -78,9 +78,23 @@ def sample_desired_budgeted(rng, cfg, budget, priority, ctype):
     return desired
 
 
+SECONDHAND_PRICE_FLOOR = 0.02
+SECONDHAND_PRICE_MIDPOINT = 1.5
+SECONDHAND_PRICE_SCALE = (2.0 - SECONDHAND_PRICE_MIDPOINT) / log(99)
+
+
 def sample_desperation(rng, desired, cfg):
-    return {s: float(cfg["sku_prices"][s]*rng.uniform(1.0,1.8))
-            for s,q in desired.items() if q>0}
+    prices = {}
+    for sku, quantity in desired.items():
+        if quantity <= 0:
+            continue
+        if rng.random() < SECONDHAND_PRICE_FLOOR:
+            # This buyer accepts any modeled resale ask for the product.
+            prices[sku] = float("inf")
+        else:
+            multiple = rng.logistic(SECONDHAND_PRICE_MIDPOINT, SECONDHAND_PRICE_SCALE)
+            prices[sku] = cfg["sku_prices"][sku] * max(0.0, float(multiple))
+    return prices
 
 
 def sample_party(rng):
