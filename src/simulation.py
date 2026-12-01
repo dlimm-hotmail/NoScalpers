@@ -45,51 +45,128 @@ def _make_agent(aid, atype, rng, cfg, arrival_hour, supply_snapshot):
     return a
 
 
+def _sample_bounded_power_law(rng, low: int = 2, high: int = 8, alpha: float = 1.8) -> int:
+    """Discrete bounded Pareto / power-law draw over [2, 8]."""
+    ks = np.arange(low, high + 1, dtype=float)
+    weights = ks ** (-alpha)
+    weights /= weights.sum()
+    return int(rng.choice(ks, p=weights))
+
+
 def _sample_line(cfg, rng, supply_snapshot):
+    """Phased arrival process with pre-4:00 AM scalper tumor mobilization:
+    - Scalpers: concentrated 1:00-4:00 AM, tapering at 5:00 AM, 0 standalone after 5:00 AM.
+      Each pre-4:00 AM sentry has a 50% chance to spawn k ~ Pareto(2, 8) tumors.
+    - Collectors:
+      * 1:00-3:00 AM: small early-bird wave (Hardcore-heavy).
+      * 3:00-5:00 AM: sparse overnight trickle.
+      * 5:00-7:00 AM: morning trickle.
+      * 7:00-9:00 AM: line doubles in size (all consumers: Enthusiast & Budget heavy).
+      * 9:00-16:00 PM: post-opening walk-in consumers.
+    """
+    entrants = []
+    pop_scale = max(1.0, cfg["city_population"] / 21000.0)
+    scale = min(2.5, 1.0 + 0.35 * np.log1p(pop_scale - 1.0))
+
+    # --- 1. Scalper Sentry Arrivals (1:00 AM - 5:00 AM) ---
+    scalper_slots = (
+        [(1.0 + s / 6.0, 0.36 * scale) for s in range(18)] +
+        [(4.0 + s / 6.0, 0.15 * scale) for s in range(6)]
+    )
+    mobilize_prob = float(cfg.get("scalper_mobilize_prob", 0.50))
+
+    s_idx = 0
+    for arrival_hour, prob in scalper_slots:
+        if rng.random() < min(0.95, prob):
+            sentry = _make_agent(f"scalper-{s_idx}", "scalper", rng, cfg,
+                                 arrival_hour, supply_snapshot)
+            sentry.is_tumor = False
+            sentry.sentry_arrival = arrival_hour
+            sentry.spawned_tumors = []
+            s_idx += 1
+            entrants.append(sentry)
+
+            # Pre-4:00 AM sentries have 50% chance to mobilize Pareto(2, 8) tumors
+            if arrival_hour < 4.0 and rng.random() < mobilize_prob:
+                n_tumors = _sample_bounded_power_law(rng, 2, 8, alpha=1.8)
+                sentry.networked = True
+                for _ in range(n_tumors):
+                    # Placeholder arrival_time; resolved by ticketing mode in run_one()
+                    tumor = _make_agent(f"scalper-{s_idx}", "scalper", rng, cfg,
+                                        arrival_hour, supply_snapshot)
+                    s_idx += 1
+                    tumor.networked = True
+                    tumor.is_tumor = True
+                    tumor.sentry_id = sentry.agent_id
+                    tumor.sentry_arrival = sentry.arrival_time
+                    sentry.spawned_tumors.append(tumor)
+                    entrants.append(tumor)
+
+    # --- 2. Phased Collector Arrivals ---
+    c_idx = 0
+
+    def _spawn_consumer(arr_h: float, type_weights: dict):
+        nonlocal c_idx
+        types = list(type_weights.keys())
+        probs = np.array(list(type_weights.values()), dtype=float)
+        probs /= probs.sum()
+        ctype = str(rng.choice(types, p=probs))
+
+        a = _make_agent(f"consumer-{c_idx}", "consumer", rng, cfg, arr_h, supply_snapshot)
+        c_idx += 1
+        a.is_tumor = False
+        a.consumer_type = ctype
+        a.priority = get_priority("consumer", ctype, cfg)
+        a.budget = get_consumer_budget(rng, ctype, cfg)
+        a.desired = sample_desired_budgeted(rng, cfg, a.budget, a.priority, ctype)
+        a.desperation_price = sample_desperation(rng, a.desired, cfg)
+        return a
+
+    # Phase A (1:00-3:00 AM): Small early-bird wave (Hardcore-heavy)
+    for s in range(12):
+        if rng.random() < min(0.85, 0.30 * scale):
+            entrants.append(_spawn_consumer(
+                1.0 + s / 6.0, {"hardcore": 0.70, "enthusiast": 0.25, "budget": 0.05}
+            ))
+
+    # Phase B (3:00-5:00 AM): Sparse overnight trickle
+    for s in range(12):
+        if rng.random() < min(0.85, 0.12 * scale):
+            entrants.append(_spawn_consumer(
+                3.0 + s / 6.0, {"hardcore": 0.55, "enthusiast": 0.35, "budget": 0.10}
+            ))
+
+    # Phase C (5:00-7:00 AM): Morning trickle
+    for s in range(12):
+        if rng.random() < min(0.90, 0.45 * scale):
+            entrants.append(_spawn_consumer(
+                5.0 + s / 6.0, {"hardcore": 0.30, "enthusiast": 0.55, "budget": 0.15}
+            ))
+
+    # Phase D (7:00-9:00 AM): Line doubles in size (all consumers)
+    pre_7am_count = len(entrants)
+    target_surge = max(12, pre_7am_count)
+    for _ in range(target_surge):
+        arr_h = float(rng.uniform(7.0, 9.0))
+        entrants.append(_spawn_consumer(
+            arr_h, {"hardcore": 0.12, "enthusiast": 0.50, "budget": 0.38}
+        ))
+
+    # Phase E (9:00-16:00 PM): Post-opening walk-in consumers
     prices = [(msrp, cfg["sku_checkout_prices"][sku])
               for sku, msrp in cfg["sku_prices"].items()]
-    start = float(cfg["lineup_start_hour"])
-    duration_min = (cfg["store_close_hour"] - start) * 60
-    interval = cfg["lineup_interval_minutes"]
-    entrants = []
-    for slot in range(ceil(duration_min / interval)):
-        arrival_hour = start + slot * interval / 60
-        joined = []
-        for atype, key in (("consumer", "collector_lineup"), ("scalper", "scalper_lineup")):
-            probability = sum(join_probability(rng, msrp, checkout, cfg[key])
-                              for msrp, checkout in prices) / len(prices)
-            if rng.random() < probability:
-                joined.append(atype)
-        if len(joined) == 2 and rng.random() < 0.5:
-            joined.reverse()
-        for atype in joined:
-            entrants.append(_make_agent(f"{atype}-{slot}", atype, rng, cfg,
-                                        arrival_hour, supply_snapshot))
+    for s in range(42):
+        arr_h = 9.0 + s / 6.0
+        prob = sum(join_probability(rng, msrp, checkout, cfg["collector_lineup"])
+                   for msrp, checkout in prices) / len(prices)
+        if rng.random() < prob * 0.35:
+            a = _make_agent(f"consumer-{c_idx}", "consumer", rng, cfg,
+                            arr_h, supply_snapshot)
+            a.is_tumor = False
+            entrants.append(a)
+            c_idx += 1
+
     return entrants
-
-
-def _apply_network(pending, eligible, agent_type, probability, follower_limits, rng):
-    candidates = [agent for agent in eligible
-                  if agent.agent_type == agent_type and rng.random() < probability]
-    minimum, maximum = follower_limits
-    if len(candidates) < minimum + 1:
-        return pending
-
-    anchor, *followers = candidates[:maximum + 1]
-    anchor.networked = True
-    for agent in followers:
-        agent.networked = True
-        agent.effective_arrival = anchor.effective_arrival
-        agent.enter_time = anchor.enter_time
-
-    follower_ids = {agent.agent_id for agent in followers}
-    reordered = []
-    for agent in pending:
-        if agent.agent_id not in follower_ids:
-            reordered.append(agent)
-        if agent is anchor:
-            reordered.extend(followers)
-    return reordered
 
 
 def run_one(cfg: dict, seed: int):
@@ -108,38 +185,121 @@ def run_one(cfg: dict, seed: int):
     # Store opens: reveal today's randomized RAM profile
     cfg, active_rams = sample_store_rams(cfg, rng)
 
-    mode = cfg.get("ticket_distribution_mode", "arrival")
-    event_time = None
-    if mode == "random_time":
-        event_time = float(rng.uniform(cfg["ticket_window_start"],
-                                       cfg["ticket_window_end"]))
+    # --- 4-State Ticketing & Tumor Mobilization Resolution ---
+    # States: "none" | "sequential" | "random" | "waves"
+    t_mode = cfg.get("ticket_mode", "none")
+    ticket_hour = float(cfg.get("ticket_window_end", 7.0))  # 7:00 AM ticket handoff
+    collusion = bool(cfg.get("collusion_enabled", True))
 
-    def present(a):
-        if mode == "arrival":
-            return False
-        if mode == "random_time":
-            return a.arrival_time <= event_time
-        if mode == "waves":
-            return a.arrival_time <= cfg["ticket_window_end"]
-        return False
-
+    active_agents = []
     for a in agents:
-        a.enter_time = -1.0 if present(a) else max(0.0, (a.arrival_time - open_h) * 60)
+        is_tumor = getattr(a, "is_tumor", False)
+        if not is_tumor:
+            a.effective_arrival = a.arrival_time
+            active_agents.append(a)
+            continue
 
-    pending = sorted(agents, key=lambda a: (a.enter_time, a.effective_arrival, a.arrival_time))
-    if mode == "random_time" and cfg.get("ticket_assignment") == "random":
-        front = [a for a in pending if a.enter_time < 0]
-        back  = [a for a in pending if a.enter_time >= 0]
+        # If collusion is disabled, tumors never mobilize
+        if not collusion:
+            continue
+
+        if t_mode == "none":
+            # No ticketing: all tumors show up and inherit sentry's arrival (n+1 cut)
+            a.arrival_time = a.sentry_arrival
+            a.effective_arrival = a.sentry_arrival
+            active_agents.append(a)
+
+        elif t_mode == "sequential":
+            # 50% arrive before 7:00 AM ticketing (get n+1 ticket with sentry);
+            # 50% miss ticketing and leave for another store.
+            if rng.random() < 0.50:
+                a.arrival_time = float(rng.uniform(a.sentry_arrival, ticket_hour))
+                a.effective_arrival = a.sentry_arrival
+                active_agents.append(a)
+
+        elif t_mode == "random":
+            # 50% arrive before 7:00 AM ticketing (get a random lottery ticket);
+            # 50% miss ticketing and leave for another store.
+            if rng.random() < 0.50:
+                a.arrival_time = float(rng.uniform(a.sentry_arrival, ticket_hour))
+                a.effective_arrival = a.arrival_time
+                active_agents.append(a)
+
+        elif t_mode == "waves":
+            # Sentry at 3:00 AM calls tumors to make 5:00 AM wave:
+            # - 75% make 5:00 AM wave (5+7+9 AM color chain)
+            # - 10% make 7:00 AM wave (7+9 AM color chain)
+            # - 15% miss and leave for another store.
+            # (If sentry arrived 3:00-4:00 AM, sentry is in 5:00 AM wave and calls
+            #  tumors for 7:00 AM wave: 75% make 7:00 AM, 25% miss and go elsewhere.)
+            roll = rng.random()
+            if a.sentry_arrival <= 3.0:
+                if roll < 0.75:
+                    a.arrival_time = float(rng.uniform(3.05, 5.0))
+                    a.effective_arrival = a.arrival_time
+                    active_agents.append(a)
+                elif roll < 0.85:
+                    a.arrival_time = float(rng.uniform(5.05, 7.0))
+                    a.effective_arrival = a.arrival_time
+                    active_agents.append(a)
+            else:
+                if roll < 0.75:
+                    a.arrival_time = float(rng.uniform(5.05, 7.0))
+                    a.effective_arrival = a.arrival_time
+                    active_agents.append(a)
+
+    # Keep only active scalpers in the scalpers list so unmobilized tumors aren't counted
+    scalpers = [a for a in active_agents if a.agent_type == "scalper"]
+
+    if t_mode == "none":
+        for a in active_agents:
+            a.enter_time = max(0.0, (a.effective_arrival - open_h) * 60.0)
+        pending = sorted(active_agents, key=lambda a: (a.enter_time, a.effective_arrival, a.arrival_time))
+
+    elif t_mode == "sequential":
+        for a in active_agents:
+            a.enter_time = -1.0 if a.arrival_time <= ticket_hour else max(0.0, (a.arrival_time - open_h) * 60.0)
+        pending = sorted(active_agents, key=lambda a: (a.enter_time, a.effective_arrival, a.arrival_time))
+
+    elif t_mode == "random":
+        front = []
+        back = []
+        for a in active_agents:
+            if a.arrival_time <= ticket_hour:
+                a.enter_time = -1.0
+                front.append(a)
+            else:
+                a.enter_time = max(0.0, (a.arrival_time - open_h) * 60.0)
+                back.append(a)
         rng.shuffle(front)
+        back.sort(key=lambda a: a.enter_time)
         pending = front + back
 
-    if cfg.get("collusion_enabled", False):
-        population = cfg["city_population"]
-        collector_prob = population_scaled_value(population, cfg["collector_network_prob"])
-        scalper_prob = population_scaled_value(population, cfg["scalper_network_prob"])
-        pending = _apply_network(pending, pending, "consumer", collector_prob, (1, 3), rng)
-        first_third = pending[:len(pending) // 3]
-        pending = _apply_network(pending, first_third, "scalper", scalper_prob, (3, 6), rng)
+    elif t_mode == "waves":
+        # Color-coded checkpoint waves: 3:00 AM, 5:00 AM, 7:00 AM, 9:00 AM.
+        # Everyone is an honest line participant in the wave matching their full color chain.
+        wave_times = [float(t) for t in cfg.get("wave_times_hours", [3.0, 5.0, 7.0, 9.0])]
+        wave_buckets = {w: [] for w in wave_times}
+        wave_buckets["after_open"] = []
+
+        for a in active_agents:
+            eligible_waves = [w for w in wave_times if a.arrival_time <= w]
+            if eligible_waves:
+                first_wave = eligible_waves[0]
+                a.enter_time = -1.0
+                wave_buckets[first_wave].append(a)
+            else:
+                a.enter_time = max(0.0, (a.arrival_time - open_h) * 60.0)
+                wave_buckets["after_open"].append(a)
+
+        ordered = []
+        for w in wave_times:
+            bucket = wave_buckets[w]
+            bucket.sort(key=lambda a: a.arrival_time)
+            ordered.extend(bucket)
+
+        wave_buckets["after_open"].sort(key=lambda a: a.enter_time)
+        pending = ordered + wave_buckets["after_open"]
 
     waitlist = Waitlist()
     current_time = 0.0
