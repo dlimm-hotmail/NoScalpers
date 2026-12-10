@@ -4,7 +4,7 @@ from src.metrics import compute_metrics
 
 
 def test_no_mechanism_sells_out_and_extracts():
-    cfg = load_config("config/scenarios/no_mechanism.yaml")
+    cfg = load_config("config/scenarios/baseline_none.yaml")
     sim = run_one(cfg, seed=1)
     m = compute_metrics(sim["consumers"], sim["scalpers"], sim["skus"], cfg)
     assert m["units_sold"] > 0
@@ -13,7 +13,7 @@ def test_no_mechanism_sells_out_and_extracts():
 
 
 def test_full_stack_reduces_scalper_share_vs_baseline():
-    base = load_config("config/scenarios/no_mechanism.yaml")
+    base = load_config("config/scenarios/baseline_none.yaml")
     full = load_config("config/scenarios/full_stack.yaml")
     mb = compute_metrics(*(lambda s: (s["consumers"], s["scalpers"], s["skus"], base))(
         run_one(base, seed=7)))
@@ -24,7 +24,7 @@ def test_full_stack_reduces_scalper_share_vs_baseline():
 
 
 def test_store_revenue_roughly_constant():
-    base = load_config("config/scenarios/no_mechanism.yaml")
+    base = load_config("config/scenarios/baseline_none.yaml")
     full = load_config("config/scenarios/full_stack.yaml")
     mb = compute_metrics(*(lambda s: (s["consumers"], s["scalpers"], s["skus"], base))(
         run_one(base, seed=11)))

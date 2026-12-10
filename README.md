@@ -226,3 +226,117 @@ Replace the placeholder tables in `src/distributions.py` and the
 5. **Wave ticketing** — the 7th ticket mode. Valid design (no consumer
    friction; only scalpers pay the "hold tickets across waves" cost).
    Parked until the 9-cell grid is validated.
+# Reproducibility update (December 2026)
+
+Run the complete Table 1 and Table 2 comparison with:
+
+```powershell
+python generate_presentation_tables.py --skip-xlsx
+python verify_reproducibility.py
+python -m pytest -q
+```
+
+The evaluator runs seeds 0 through 29 for each of 14 attribution policies
+(including `Coupon1_Max2_Seq`), all five menu components, and the combined menu:
+600 simulations. It writes `presentation_raw_30seeds.csv` and
+`presentation_raw_30seeds.json` (each run's configuration, metrics, trades, and
+queue series), `presentation_tables_30seeds.json`, and matching Markdown and
+LaTeX tables. Source SHA-256 hashes and Python/NumPy versions are included.
+`verify_reproducibility.py` replays all 600 runs and checks exact trades, queue
+series, metrics, source hashes, and summary means. Omitting `--skip-xlsx` retains
+the existing optional XLSX export; the checked-in older workbook is not the
+authoritative output of the skip-XLSX run.
+
+The combined menu draws M1/M2/M3/M4/M5 with probabilities
+25%/25%/20%/15%/15%, giving 50% Sequential / 35% Waves / 15% Random.
+These are sampling probabilities, not quotas: 30 runs cannot realize 35% or
+15% exactly. Actual selected-option counts are saved in metadata.
+
+### Definitions and assumptions
+
+- Stage 2 clears at 16:00 using the run's RNG. Each SKU has a lowest-ask book.
+  Each buyer can buy one unit per SKU per wave, with a fresh uniform shuffle in
+  each wave. WTP and the budget left after retail and prior resale purchases
+  must both cover the ask. Secondary holdings and remaining demand are separate
+  from retail holdings, so primary-allocation metrics retain their meaning.
+- After wave 1, each unsold ask above the public minimum reprices independently
+  with probability 0.80 to `max(cost / (1 - fee_rate), public_minimum - 1.00)`.
+  The public minimum is frozen for the repricing round. The book is re-sorted
+  for wave 2. Metric reads return the already-cleared result.
+- `fee_rate: 0.13` is an explicit, configurable modeling assumption, not a
+  measured platform rate. `reprice_prob` and `undercut_step` are configurable.
+  Realized seller profit is `ask * (1 - fee_rate) - actual_acquisition_cost`;
+  unsold inventory is excluded. The legacy flat `scalper_transaction_cost`
+  remains in retail buying heuristics and is not subtracted again at resale.
+- `Scalp$/Hr` is mean per-run aggregate realized seller profit divided by
+  recorded scalper service/queue/cooldown hours. As before, those recorded hours
+  exclude pre-opening waiting. `Units/Hr` is primary acquisition throughput.
+  `vs Other%` is now explicitly the **dollar/hour index**, with OtherStore = 100,
+  rather than the old units/hour index. Fulfill, ZeroRate, and ScalpShare describe
+  primary retail allocation; fractions are printed on a 0-1 scale.
+- Coupon `M` defaults to `N + 2`, supports explicit per-SKU ceilings such as
+  `N=1, M=2`, and is enforced against cumulative purchases by the same agent
+  identity across re-entry, without a party-size multiplier. Eligible SKUs
+  share the scalar ceiling independently; Singles remain exempt. Existing
+  pricing is preserved: the coupon discounts a 2x marked-up shelf price by 50%,
+  so unit 1 costs 1x base price and unit 2 costs 2x base price.
+
+### Independent arrivals and queue artifacts
+
+Collector segments use independent Poisson counts per ten-minute slot with an
+RNG stream independent of scalper/cohort generation. At the base population,
+the default total rates per slot are 0.30 (01:00-03:00), 0.12 (03:00-05:00),
+0.45 (05:00-07:00), and 2.50 (07:00-09:00), with the existing phase-specific
+Hardcore/Enthusiast/Budget proportions. These are model assumptions; the new
+morning rate replaces the old scalper-dependent "double the line" rule.
+`collector_arrival_phases` can override rates and proportions.
+
+The queue telemetry contains **six** named states: Scalper_Sentry,
+Parasite_Shadow, Parasite_Corporeal, Hardcore, Enthusiast, Budget. Pre-04:00
+sentries retain the existing 50% mobilization probability and bounded discrete
+power-law cohort size 2-8 (exponent 1.8). Admitted cohort slots are reserved from
+the sentry's arrival; for non-wave policies, physical arrivals are uniform over 08:30, 08:40,
+08:50, and 09:00. In wave policies, parasites become corporeal at their actual
+ticket arrival (after the 03:00 call for the 05:00 wave, or before the 07:00
+wave), rather than waiting until 08:30. Shadow positions convert to corporeal positions without double
+counting. Existing ticket-policy admission probabilities/eligibility are kept
+in `ticket_arrival`, separate from physical `arrival_time`. No-ticket and
+sequential cohorts retain the sentry's n+1 positions; lottery and wave policies
+retain their respective ordering rules. Unrelated same-slot arrivals are
+uniformly shuffled before stable chronological ordering.
+
+`queue_buildup_1am_9am.csv` and `.json` contain the 49 baseline seed-0 snapshots;
+`queue_composition_1am_9am.png` renders that exact series with hatched gray
+shadows and dark charcoal bodies. Every evaluation run also stores its own
+queue series in the raw JSON.
+
+To generate a separate **30-seed average queue figure for every evaluated
+scenario**, using those saved histories:
+
+```powershell
+python generate_queue_compositions.py
+```
+
+The `queue_compositions/` folder contains 20 scenario-named PNGs with matching
+CSV/JSON files, plus a `manifest.json` recording the source-file hash and plot
+definitions. Filenames follow
+`queue_composition_<scenario>_30seed_mean_1am_9am.png`. Each of the 49 stacked
+bars represents the arithmetic mean count of each category **present in the
+queue at that timestamp**, from 01:00 through 09:00 inclusive, at ten-minute
+intervals. Zero counts are included in the denominator of 30. These are counts,
+not percentages or counts of new arrivals during each interval. Shadow spots
+remain separate from physical customers. All scenario figures share the same
+vertical scale. The combined-menu figure averages its 30 actual sampled runs.
+After regenerating simulation results, rerun this command to refresh the plots.
+The older root-level PNG remains the baseline seed-0 illustration.
+
+### Sweep compatibility
+
+The existing `main.py sweep`, `src.sweep.run_sweep`, and `num_runs`/`grid` YAML
+schema remain supported. This checkout did not contain `run_sweep.py` or
+`sweep_config.yaml`; compatible entry points are now provided:
+
+```powershell
+python run_sweep.py --config sweep_config.yaml --seeds 30 --output sweep_results.json
+python run_sweep.py config/scenarios/sweep_grid.yaml --num-runs 2
+```

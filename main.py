@@ -44,5 +44,5 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "sweep":
         run_sweep_demo()
     else:
-        path = sys.argv[1] if len(sys.argv) > 1 else "config/scenarios/no_mechanism.yaml"
+        path = sys.argv[1] if len(sys.argv) > 1 else "config/scenarios/baseline_none.yaml"
         run_scenario(path)

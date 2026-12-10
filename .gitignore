@@ -1,0 +1,12 @@
+# Local Python environments and generated caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local execution logs and inspection diagnostics
+*.log
+*.inspect.ndjson
+cli_compatibility_results.json
+sweep_compatibility_results.json

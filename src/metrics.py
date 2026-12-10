@@ -42,10 +42,7 @@ def compute_metrics(consumers, scalpers, skus, cfg):
     resale = run_secondary_market(scalpers, consumers, cfg)
 
     # ---- store revenue (keep Singles: throughput) ----
-    revenue = 0.0
-    for s in skus:
-        sold = s.supply - s.remaining
-        revenue += sold * s.retail_price
+    revenue = sum(a.total_spend(sku_prices) for a in consumers + scalpers)
 
     return {
         "collectors_joined": len(consumers),

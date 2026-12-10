@@ -1,5 +1,5 @@
 from src.types import Agent
-from src.mechanisms import (turn_cap, turn_free_allowance,
+from src.mechanisms import (turn_cap, authority_multiplier,
                             timeout_wait_for_nth_item)
 
 
@@ -32,4 +32,4 @@ def test_timeout_starts_after_free_allowance():
 
 def test_free_allowance_doubles_for_two_person_party():
     a = Agent(agent_id="s", agent_type="consumer", party_size=2)
-    assert turn_free_allowance(a, _cfg()) == 6
+    assert _cfg()["free_allowance_per_sku"] * authority_multiplier(a, _cfg()) == 6

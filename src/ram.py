@@ -36,7 +36,7 @@ def _apply_app_coupon(rng: np.random.Generator, cfg: dict, params: dict) -> None
     cfg["app_coupon_markup_mult"] = float(params.get("markup_mult", 2.0))
     cfg["app_coupon_discount_pct"] = float(params.get("discount_pct", 0.50))
     cfg["app_coupon_qty_n"] = int(params.get("qty_n", 1))
-    cfg["app_coupon_max_qty_m"] = int(params.get("max_qty_m", 3))
+    cfg["app_coupon_max_qty_m"] = int(params.get("max_qty_m", cfg["app_coupon_qty_n"] + 2))
 
 
 RAM_REGISTRY = {

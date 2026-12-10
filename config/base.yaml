@@ -63,7 +63,8 @@ scalper_lineup:
   logit_slope_per_dollar: -0.016218604324326576  # 50% at $25 above MSRP
 
 # === Consumer Types (partner tunes these) ===
-consumer_type_weights: {hardcore: 0.20, enthusiast: 0.50, budget: 0.30}
+# Collector type weights for walk-ins from 9 a.m. onward.
+consumer_type_weights: {hardcore: 0.05, enthusiast: 0.575, budget: 0.375}
 consumer_budgets:
   hardcore: 600
   enthusiast: 270
@@ -131,3 +132,9 @@ scalper_behavior_weights: {A: 1.0, B: 0.0, C: 0.0}
 
 desperation_max_mult: 2.5
 wave_times_hours: [3.0, 5.0, 7.0, 9.0]
+
+# Stage 2 platform fee assumption; flat scalper_transaction_cost is retained
+# for legacy retail purchase heuristics, not subtracted again at resale.
+fee_rate: 0.13
+reprice_prob: 0.80
+undercut_step: 1.00

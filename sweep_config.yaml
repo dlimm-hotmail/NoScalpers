@@ -1,0 +1,7 @@
+# Same schema as config/scenarios/sweep_grid.yaml and src.sweep.run_sweep.
+num_runs: 30
+grid:
+  ticket_mode: [sequential]
+  app_coupon_enabled: [true]
+  app_coupon_qty_n: [1]
+  app_coupon_max_qty_m: [2, 3]

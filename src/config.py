@@ -6,6 +6,7 @@ from src.types import Sku
 
 
 BASE_PATH = "config/base.yaml"
+SINGLES_PRICE = 4.99
 MIN_CITY_POPULATION = 20_000
 MAX_CITY_POPULATION = 9_000_000
 
@@ -80,6 +81,11 @@ def validate(cfg: dict) -> None:
         raise KeyError(f"config missing structural keys: {missing}")
     if not cfg["sku_prices"]:
         raise ValueError("sku_prices must contain at least one product")
+    if "Single" in cfg["sku_prices"] and (
+        cfg["sku_prices"]["Single"] != SINGLES_PRICE
+        or cfg["sku_checkout_prices"].get("Single") != SINGLES_PRICE
+    ):
+        raise ValueError("Singles MSRP and checkout price must both be $4.99")
     for sku_id in cfg["sku_prices"]:
         price = cfg["sku_checkout_prices"].get(sku_id)
         if price is None or not isfinite(price) or price <= 0:
@@ -109,3 +115,16 @@ def validate(cfg: dict) -> None:
         raise ValueError("timeout_increment_minutes must be >= 0")
     if cfg.get("spend_cap_dollars", 200) <= 0:
         raise ValueError("spend_cap_dollars must be > 0")
+
+    fee = float(cfg.get("fee_rate", 0.13))
+    if not isfinite(fee) or not 0 <= fee < 1:
+        raise ValueError("fee_rate must be in [0, 1)")
+    if not 0 <= cfg.get("reprice_prob", 0.80) <= 1:
+        raise ValueError("reprice_prob must be in [0, 1]")
+    if not isfinite(cfg.get("undercut_step", 1.0)) or cfg.get("undercut_step", 1.0) < 0:
+        raise ValueError("undercut_step must be finite and nonnegative")
+    if cfg.get("app_coupon_enabled", False):
+        n = cfg.get("app_coupon_qty_n", 1)
+        m = cfg.get("app_coupon_max_qty_m", n + 2)
+        if type(n) is not int or type(m) is not int or n < 0 or m < 1:
+            raise ValueError("Coupon N and M must be integers, N >= 0 and M >= 1")

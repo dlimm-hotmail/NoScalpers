@@ -1,0 +1,235 @@
+{
+  "source": "presentation_raw_30seeds.json",
+  "source_sha256": "a203c92552549e5fce13d578f2189cae1816c3fc4778ddd75fb93c6ec1f76f34",
+  "statistic": "Arithmetic mean queue occupancy by category at each timestamp; not interval arrivals",
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29
+  ],
+  "interval_minutes": 10,
+  "snapshots_per_scenario": 49,
+  "start": "01:00",
+  "end": "09:00",
+  "states": [
+    "Scalper_Sentry",
+    "Parasite_Shadow",
+    "Parasite_Corporeal",
+    "Hardcore",
+    "Enthusiast",
+    "Budget"
+  ],
+  "shadow_definition": "Reserved queue spots; excluded from physical_people",
+  "shared_y_axis_max": 80,
+  "scenarios": [
+    {
+      "scenario": "01_Baseline_No_Limit",
+      "ticket_modes": [
+        "none"
+      ],
+      "figure": "queue_composition_01_Baseline_No_Limit_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_01_Baseline_No_Limit_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_01_Baseline_No_Limit_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "02_OtherStore_Sku2_Seq",
+      "ticket_modes": [
+        "sequential"
+      ],
+      "figure": "queue_composition_02_OtherStore_Sku2_Seq_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_02_OtherStore_Sku2_Seq_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_02_OtherStore_Sku2_Seq_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "03_Random_Plus_Sku2",
+      "ticket_modes": [
+        "random"
+      ],
+      "figure": "queue_composition_03_Random_Plus_Sku2_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_03_Random_Plus_Sku2_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_03_Random_Plus_Sku2_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "04_Waves_Plus_Sku2",
+      "ticket_modes": [
+        "waves"
+      ],
+      "figure": "queue_composition_04_Waves_Plus_Sku2_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_04_Waves_Plus_Sku2_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_04_Waves_Plus_Sku2_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "05_Sku1_Seq",
+      "ticket_modes": [
+        "sequential"
+      ],
+      "figure": "queue_composition_05_Sku1_Seq_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_05_Sku1_Seq_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_05_Sku1_Seq_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "06_TotQty2_Seq",
+      "ticket_modes": [
+        "sequential"
+      ],
+      "figure": "queue_composition_06_TotQty2_Seq_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_06_TotQty2_Seq_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_06_TotQty2_Seq_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "07_Coupon1_Only_Seq",
+      "ticket_modes": [
+        "sequential"
+      ],
+      "figure": "queue_composition_07_Coupon1_Only_Seq_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_07_Coupon1_Only_Seq_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_07_Coupon1_Only_Seq_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "Coupon1_Max2_Seq",
+      "ticket_modes": [
+        "sequential"
+      ],
+      "figure": "queue_composition_Coupon1_Max2_Seq_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_Coupon1_Max2_Seq_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_Coupon1_Max2_Seq_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "08_Coupon2_Only_Seq",
+      "ticket_modes": [
+        "sequential"
+      ],
+      "figure": "queue_composition_08_Coupon2_Only_Seq_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_08_Coupon2_Only_Seq_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_08_Coupon2_Only_Seq_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "09_SpendCap270_Seq",
+      "ticket_modes": [
+        "sequential"
+      ],
+      "figure": "queue_composition_09_SpendCap270_Seq_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_09_SpendCap270_Seq_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_09_SpendCap270_Seq_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "10_SpendCap240_Seq",
+      "ticket_modes": [
+        "sequential"
+      ],
+      "figure": "queue_composition_10_SpendCap240_Seq_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_10_SpendCap240_Seq_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_10_SpendCap240_Seq_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "11_SpendCap180_Seq",
+      "ticket_modes": [
+        "sequential"
+      ],
+      "figure": "queue_composition_11_SpendCap180_Seq_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_11_SpendCap180_Seq_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_11_SpendCap180_Seq_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "12_SpendCap180_Cool30_Seq",
+      "ticket_modes": [
+        "sequential"
+      ],
+      "figure": "queue_composition_12_SpendCap180_Cool30_Seq_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_12_SpendCap180_Cool30_Seq_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_12_SpendCap180_Cool30_Seq_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "13_SpendCap180_Coupon1_Seq",
+      "ticket_modes": [
+        "sequential"
+      ],
+      "figure": "queue_composition_13_SpendCap180_Coupon1_Seq_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_13_SpendCap180_Coupon1_Seq_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_13_SpendCap180_Coupon1_Seq_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "M1_Cap180_Coupon1_Seq_Cd30",
+      "ticket_modes": [
+        "sequential"
+      ],
+      "figure": "queue_composition_M1_Cap180_Coupon1_Seq_Cd30_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_M1_Cap180_Coupon1_Seq_Cd30_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_M1_Cap180_Coupon1_Seq_Cd30_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "M2_Cap180_Sku2_Coupon1_Seq_Cd30",
+      "ticket_modes": [
+        "sequential"
+      ],
+      "figure": "queue_composition_M2_Cap180_Sku2_Coupon1_Seq_Cd30_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_M2_Cap180_Sku2_Coupon1_Seq_Cd30_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_M2_Cap180_Sku2_Coupon1_Seq_Cd30_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "M3_Cap180_Coupon1_Waves_Cd30",
+      "ticket_modes": [
+        "waves"
+      ],
+      "figure": "queue_composition_M3_Cap180_Coupon1_Waves_Cd30_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_M3_Cap180_Coupon1_Waves_Cd30_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_M3_Cap180_Coupon1_Waves_Cd30_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "M4_Cap180_Sku3_Waves_Cd30",
+      "ticket_modes": [
+        "waves"
+      ],
+      "figure": "queue_composition_M4_Cap180_Sku3_Waves_Cd30_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_M4_Cap180_Sku3_Waves_Cd30_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_M4_Cap180_Sku3_Waves_Cd30_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "M5_Cap180_Sku2_Rand_Cd30",
+      "ticket_modes": [
+        "random"
+      ],
+      "figure": "queue_composition_M5_Cap180_Sku2_Rand_Cd30_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_M5_Cap180_Sku2_Rand_Cd30_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_M5_Cap180_Sku2_Rand_Cd30_30seed_mean_1am_9am.json"
+    },
+    {
+      "scenario": "COMBINED_RAM_MENU",
+      "ticket_modes": [
+        "random",
+        "sequential",
+        "waves"
+      ],
+      "figure": "queue_composition_COMBINED_RAM_MENU_30seed_mean_1am_9am.png",
+      "csv": "queue_composition_COMBINED_RAM_MENU_30seed_mean_1am_9am.csv",
+      "json": "queue_composition_COMBINED_RAM_MENU_30seed_mean_1am_9am.json"
+    }
+  ]
+}

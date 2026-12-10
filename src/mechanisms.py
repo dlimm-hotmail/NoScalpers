@@ -1,4 +1,8 @@
+from src.config import SINGLES_PRICE
 from src.types import Agent
+
+
+COUPON_ELIGIBLE_SKUS = {"UPC", "ETB", "Bundle", "Tin"}
 
 
 def authority_multiplier(agent: Agent, cfg: dict) -> int:
@@ -71,17 +75,19 @@ def timeout_wait_for_nth_item(item_number: int, free_allowance: int,
     return (item_number - free_allowance) * increment
 
 
-# Update the top of next_unit_price_and_limit in src/mechanisms.py
 def next_unit_price_and_limit(agent: Agent, sku_id: str, base_msrp: float,
                               cfg: dict) -> tuple[float, int]:
     """Return (marginal_unit_price, max_units_at_this_tier) for the agent's next purchase."""
-    exempt_skus = set(cfg.get("app_coupon_exempt_skus", ["Single"]))
-    if not cfg.get("app_coupon_enabled", False) or sku_id in exempt_skus:
+    if sku_id == "Single":
+        return SINGLES_PRICE, 10 ** 9
+    exempt_skus = cfg.get("app_coupon_exempt_skus", ())
+    if (not cfg.get("app_coupon_enabled", False)
+            or sku_id not in COUPON_ELIGIBLE_SKUS or sku_id in exempt_skus):
         return base_msrp, 10 ** 9
 
     # ID-verified account rule: strictly 1x per verified account (no physical headcount multiplier)
     n_coupon = int(cfg.get("app_coupon_qty_n", 1))
-    m_total = int(cfg.get("app_coupon_max_qty_m", 3))
+    m_total = int(cfg.get("app_coupon_max_qty_m", n_coupon + 2))
     already_bought = agent.items_purchased.get(sku_id, 0)
 
     if already_bought >= m_total:
@@ -91,7 +97,7 @@ def next_unit_price_and_limit(agent: Agent, sku_id: str, base_msrp: float,
         # Tier 1: 50% off a 100% markup -> 1.0x MSRP
         shelf = base_msrp * float(cfg.get("app_coupon_markup_mult", 2.0))
         tier1_price = shelf * (1.0 - float(cfg.get("app_coupon_discount_pct", 0.50)))
-        return tier1_price, n_coupon - already_bought
+        return tier1_price, min(n_coupon, m_total) - already_bought
 
     # Tier 2: Full markup for units N+1 .. M (marginal decision per unit)
     tier2_price = base_msrp * float(cfg.get("app_coupon_markup_mult", 2.0))

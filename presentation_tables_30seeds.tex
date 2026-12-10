@@ -1,0 +1,41 @@
+\begin{table}[ht]
+\centering
+\caption{Table 1: Individual attribution}
+\begin{tabular}{lrrrrrr}
+\hline
+Policy & Scalp\$/Hr & vs Other\% & Fulfill & ZeroRate & ScalpShare & Units/Hr \\
+\hline
+01\_Baseline\_No\_Limit & 372.59 & 858.7 & 0.011 & 0.989 & 0.986 & 72.52 \\
+02\_OtherStore\_Sku2\_Seq & 43.39 & 100.0 & 0.347 & 0.515 & 0.625 & 7.64 \\
+03\_Random\_Plus\_Sku2 & 30.64 & 70.6 & 0.516 & 0.375 & 0.470 & 5.75 \\
+04\_Waves\_Plus\_Sku2 & 35.95 & 82.9 & 0.282 & 0.600 & 0.691 & 6.45 \\
+05\_Sku1\_Seq & 20.73 & 47.8 & 0.527 & 0.285 & 0.477 & 3.75 \\
+06\_TotQty2\_Seq & 14.40 & 33.2 & 0.656 & 0.222 & 0.359 & 2.95 \\
+07\_Coupon1\_Only\_Seq & 65.07 & 150.0 & 0.533 & 0.169 & 0.412 & 12.04 \\
+Coupon1\_Max2\_Seq & 68.14 & 157.0 & 0.544 & 0.145 & 0.377 & 10.87 \\
+08\_Coupon2\_Only\_Seq & 96.92 & 223.4 & 0.360 & 0.471 & 0.611 & 19.31 \\
+09\_SpendCap270\_Seq & 24.38 & 56.2 & 0.600 & 0.307 & 0.363 & 4.56 \\
+10\_SpendCap240\_Seq & 15.03 & 34.6 & 0.685 & 0.251 & 0.296 & 3.74 \\
+11\_SpendCap180\_Seq & 12.00 & 27.7 & 0.693 & 0.225 & 0.297 & 3.14 \\
+12\_SpendCap180\_Cool30\_Seq & 6.77 & 15.6 & 0.709 & 0.199 & 0.284 & 1.47 \\
+13\_SpendCap180\_Coupon1\_Seq & 8.45 & 19.5 & 0.601 & 0.104 & 0.330 & 1.29 \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\caption{Table 2: Operational RAM menu}
+\begin{tabular}{lrrrrrr}
+\hline
+Policy & Scalp\$/Hr & vs Other\% & Fulfill & ZeroRate & ScalpShare & Units/Hr \\
+\hline
+M1\_Cap180\_Coupon1\_Seq\_Cd30 (25\%) & 6.94 & 16.0 & 0.604 & 0.097 & 0.327 & 1.06 \\
+M2\_Cap180\_Sku2\_Coupon1\_Seq\_Cd30 (25\%) & 6.93 & 16.0 & 0.604 & 0.097 & 0.327 & 1.06 \\
+M3\_Cap180\_Coupon1\_Waves\_Cd30 (20\%) & 7.53 & 17.4 & 0.578 & 0.120 & 0.384 & 1.28 \\
+M4\_Cap180\_Sku3\_Waves\_Cd30 (15\%) & 7.02 & 16.2 & 0.688 & 0.213 & 0.306 & 1.40 \\
+M5\_Cap180\_Sku2\_Rand\_Cd30 (15\%) & 5.75 & 13.3 & 0.718 & 0.189 & 0.270 & 1.23 \\
+COMBINED\_RAM\_MENU (50\% Seq / 35\% Wv / 15\% Rd) & 7.04 & 16.2 & 0.636 & 0.130 & 0.325 & 1.18 \\
+\hline
+\end{tabular}
+\end{table}

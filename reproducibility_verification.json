@@ -1,0 +1,15 @@
+{
+  "runs_replayed": 600,
+  "policies": 20,
+  "seeds_per_policy": 30,
+  "source_hashes_match": true,
+  "all_trades_and_queues_match": true,
+  "raw_metrics_and_summary_means_match": true,
+  "menu_realized_counts": {
+    "M1_Cap180_Coupon1_Seq_Cd30": 6,
+    "M5_Cap180_Sku2_Rand_Cd30": 5,
+    "M4_Cap180_Sku3_Waves_Cd30": 4,
+    "M2_Cap180_Sku2_Coupon1_Seq_Cd30": 11,
+    "M3_Cap180_Coupon1_Waves_Cd30": 4
+  }
+}

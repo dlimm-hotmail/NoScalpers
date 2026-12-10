@@ -1,9 +1,6 @@
-from typing import List
-from math import ceil
 import numpy as np
-from src.ram import sample_store_rams
 from src.types import Agent
-from src.config import build_skus, population_scaled_value, validate
+from src.config import build_skus, validate
 from src.distributions import (join_probability, sample_consumer_type,
                                get_consumer_budget, get_priority,
                                sample_desired_budgeted, sample_desperation,
@@ -61,17 +58,19 @@ def _sample_line(cfg, rng, supply_snapshot):
       * 1:00-3:00 AM: small early-bird wave (Hardcore-heavy).
       * 3:00-5:00 AM: sparse overnight trickle.
       * 5:00-7:00 AM: morning trickle.
-      * 7:00-9:00 AM: line doubles in size (all consumers: Enthusiast & Budget heavy).
+      * 7:00-9:00 AM: independent morning surge (Enthusiast & Budget heavy).
       * 9:00-16:00 PM: post-opening walk-in consumers.
     """
     entrants = []
+    # Independent streams keep collector demand unchanged by sentry/cohort draws.
+    collector_rng = np.random.default_rng(int(rng.integers(0, 2**63)))
     pop_scale = max(1.0, cfg["city_population"] / 21000.0)
     scale = min(2.5, 1.0 + 0.35 * np.log1p(pop_scale - 1.0))
 
     # --- 1. Scalper Sentry Arrivals (1:00 AM - 5:00 AM) ---
     scalper_slots = (
-        [(1.0 + s / 6.0, 0.36 * scale) for s in range(18)] +
-        [(4.0 + s / 6.0, 0.15 * scale) for s in range(6)]
+        [((6 + s) / 6.0, 0.36 * scale) for s in range(18)] +
+        [((24 + s) / 6.0, 0.15 * scale) for s in range(6)]
     )
     mobilize_prob = float(cfg.get("scalper_mobilize_prob", 0.50))
 
@@ -103,15 +102,11 @@ def _sample_line(cfg, rng, supply_snapshot):
                     entrants.append(tumor)
 
     # --- 2. Phased Collector Arrivals ---
+    rng = collector_rng
     c_idx = 0
 
-    def _spawn_consumer(arr_h: float, type_weights: dict):
+    def _spawn_consumer(arr_h: float, ctype: str):
         nonlocal c_idx
-        types = list(type_weights.keys())
-        probs = np.array(list(type_weights.values()), dtype=float)
-        probs /= probs.sum()
-        ctype = str(rng.choice(types, p=probs))
-
         a = _make_agent(f"consumer-{c_idx}", "consumer", rng, cfg, arr_h, supply_snapshot)
         c_idx += 1
         a.is_tumor = False
@@ -122,41 +117,26 @@ def _sample_line(cfg, rng, supply_snapshot):
         a.desperation_price = sample_desperation(rng, a.desired, cfg)
         return a
 
-    # Phase A (1:00-3:00 AM): Small early-bird wave (Hardcore-heavy)
-    for s in range(12):
-        if rng.random() < min(0.85, 0.30 * scale):
-            entrants.append(_spawn_consumer(
-                1.0 + s / 6.0, {"hardcore": 0.70, "enthusiast": 0.25, "budget": 0.05}
-            ))
-
-    # Phase B (3:00-5:00 AM): Sparse overnight trickle
-    for s in range(12):
-        if rng.random() < min(0.85, 0.12 * scale):
-            entrants.append(_spawn_consumer(
-                3.0 + s / 6.0, {"hardcore": 0.55, "enthusiast": 0.35, "budget": 0.10}
-            ))
-
-    # Phase C (5:00-7:00 AM): Morning trickle
-    for s in range(12):
-        if rng.random() < min(0.90, 0.45 * scale):
-            entrants.append(_spawn_consumer(
-                5.0 + s / 6.0, {"hardcore": 0.30, "enthusiast": 0.55, "budget": 0.15}
-            ))
-
-    # Phase D (7:00-9:00 AM): Line doubles in size (all consumers)
-    pre_7am_count = len(entrants)
-    target_surge = max(12, pre_7am_count)
-    for _ in range(target_surge):
-        arr_h = float(rng.uniform(7.0, 9.0))
-        entrants.append(_spawn_consumer(
-            arr_h, {"hardcore": 0.12, "enthusiast": 0.50, "budget": 0.38}
-        ))
+    # Independent Poisson processes for each collector segment in each 10-min
+    # slot. Morning intensity is exogenous, never a function of scalper headcount.
+    phases = cfg.get("collector_arrival_phases", [
+        {"start": 1, "end": 3, "rate": 0.30, "weights": [0.70, 0.25, 0.05]},
+        {"start": 3, "end": 5, "rate": 0.12, "weights": [0.55, 0.35, 0.10]},
+        {"start": 5, "end": 7, "rate": 0.45, "weights": [0.30, 0.55, 0.15]},
+        {"start": 7, "end": 9, "rate": 2.50, "weights": [0.12, 0.50, 0.38]},
+    ])
+    for phase in phases:
+        for slot in range(round(phase["start"] * 6), round(phase["end"] * 6)):
+            for ctype, weight in zip(("hardcore", "enthusiast", "budget"), phase["weights"]):
+                count = rng.poisson(float(phase["rate"]) * scale * weight)
+                for _ in range(count):
+                    entrants.append(_spawn_consumer(slot / 6.0, ctype))
 
     # Phase E (9:00-16:00 PM): Post-opening walk-in consumers
     prices = [(msrp, cfg["sku_checkout_prices"][sku])
               for sku, msrp in cfg["sku_prices"].items()]
     for s in range(42):
-        arr_h = 9.0 + s / 6.0
+        arr_h = (54 + s) / 6.0
         prob = sum(join_probability(rng, msrp, checkout, cfg["collector_lineup"])
                    for msrp, checkout in prices) / len(prices)
         if rng.random() < prob * 0.35:
@@ -248,28 +228,52 @@ def run_one(cfg: dict, seed: int):
                     a.effective_arrival = a.arrival_time
                     active_agents.append(a)
 
+    # Ticket eligibility above is retained separately from physical arrival.
+    # Wave participants must be physically present for their ticket chain.
+    # Other modes retain late materialization of reserved n+1 positions.
+    for a in active_agents:
+        a.ticket_arrival = a.arrival_time
+        if getattr(a, "is_tumor", False):
+            # Retain the late-arrival draw in every mode so this telemetry fix
+            # does not shift subsequent queue-order or secondary-market RNG draws.
+            late_arrival = float(rng.integers(51, 55)) / 6.0
+            a.physical_arrival = a.ticket_arrival if t_mode == "waves" else late_arrival
+            a.arrival_time = a.physical_arrival
+        else:
+            a.physical_arrival = a.arrival_time
+    from src.queue_telemetry import queue_buildup
+    queue_series = queue_buildup(active_agents)
+    # Shuffle before stable time sorting, so same-slot unrelated arrivals have
+    # uniform order. Reserved cohorts remain directly behind their sentry.
+    rng.shuffle(active_agents)
+    tie_order = {a.agent_id: i for i, a in enumerate(active_agents)}
+    def line_key(a):
+        owner = getattr(a, "sentry_id", a.agent_id)
+        return (a.enter_time, a.effective_arrival, tie_order[owner],
+                int(getattr(a, "is_tumor", False)), tie_order[a.agent_id])
+
     # Keep only active scalpers in the scalpers list so unmobilized tumors aren't counted
     scalpers = [a for a in active_agents if a.agent_type == "scalper"]
 
     if t_mode == "none":
         for a in active_agents:
             a.enter_time = max(0.0, (a.effective_arrival - open_h) * 60.0)
-        pending = sorted(active_agents, key=lambda a: (a.enter_time, a.effective_arrival, a.arrival_time))
+        pending = sorted(active_agents, key=line_key)
 
     elif t_mode == "sequential":
         for a in active_agents:
-            a.enter_time = -1.0 if a.arrival_time <= ticket_hour else max(0.0, (a.arrival_time - open_h) * 60.0)
-        pending = sorted(active_agents, key=lambda a: (a.enter_time, a.effective_arrival, a.arrival_time))
+            a.enter_time = -1.0 if a.ticket_arrival <= ticket_hour else max(0.0, (a.ticket_arrival - open_h) * 60.0)
+        pending = sorted(active_agents, key=line_key)
 
     elif t_mode == "random":
         front = []
         back = []
         for a in active_agents:
-            if a.arrival_time <= ticket_hour:
+            if a.ticket_arrival <= ticket_hour:
                 a.enter_time = -1.0
                 front.append(a)
             else:
-                a.enter_time = max(0.0, (a.arrival_time - open_h) * 60.0)
+                a.enter_time = max(0.0, (a.ticket_arrival - open_h) * 60.0)
                 back.append(a)
         rng.shuffle(front)
         back.sort(key=lambda a: a.enter_time)
@@ -283,19 +287,19 @@ def run_one(cfg: dict, seed: int):
         wave_buckets["after_open"] = []
 
         for a in active_agents:
-            eligible_waves = [w for w in wave_times if a.arrival_time <= w]
+            eligible_waves = [w for w in wave_times if a.ticket_arrival <= w]
             if eligible_waves:
                 first_wave = eligible_waves[0]
                 a.enter_time = -1.0
                 wave_buckets[first_wave].append(a)
             else:
-                a.enter_time = max(0.0, (a.arrival_time - open_h) * 60.0)
+                a.enter_time = max(0.0, (a.ticket_arrival - open_h) * 60.0)
                 wave_buckets["after_open"].append(a)
 
         ordered = []
         for w in wave_times:
             bucket = wave_buckets[w]
-            bucket.sort(key=lambda a: a.arrival_time)
+            bucket.sort(key=lambda a: a.ticket_arrival)
             ordered.extend(bucket)
 
         wave_buckets["after_open"].sort(key=lambda a: a.enter_time)
@@ -434,5 +438,9 @@ def run_one(cfg: dict, seed: int):
                 print(f"    [AFTER REMOVE] after={[a.agent_id for a in waitlist._q]}")
             agent.exited = True
 
+    from src.secondary_market import run_secondary_market
+    secondary = run_secondary_market(scalpers, consumers, cfg, rng=rng)
     return {"consumers": consumers, "scalpers": scalpers, "skus": skus,
-            "final_clock": current_time, "active_rams": active_rams}
+            "final_clock": current_time, "active_rams": active_rams,
+            "secondary_market": secondary, "queue_buildup": queue_series,
+            "service_order": [a.agent_id for a in pending], "config": cfg}

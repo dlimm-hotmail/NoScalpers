@@ -58,6 +58,10 @@ class Agent:
 
     # Scalper-only
     markup: float = 0.0
+    secondary_profit: float = 0.0
+    secondary_items_purchased: Dict[str, int] = field(default_factory=dict)
+    remaining_demand: Dict[str, int] = field(default_factory=dict)
+    remaining_budget: float = 0.0
 
     # State
     exited: bool = False

@@ -20,7 +20,7 @@ def join_probability(rng: np.random.Generator, msrp: float, checkout_price: floa
 
 
 def sample_consumer_type(rng, cfg):
-    wt = cfg.get("consumer_type_weights", {"hardcore":.2,"enthusiast":.5,"budget":.3})
+    wt = cfg.get("consumer_type_weights", {"hardcore": .05, "enthusiast": .575, "budget": .375})
     opts = list(wt.keys()); ps = np.array([wt[o] for o in opts], float); ps/=ps.sum()
     return str(rng.choice(opts, p=ps))
 
