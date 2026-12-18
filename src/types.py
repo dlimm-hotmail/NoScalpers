@@ -65,12 +65,22 @@ class Agent:
 
     # State
     exited: bool = False
+    physical_arrival: Optional[float] = None
+    departure_time: Optional[float] = None  # wall-clock hour
+    use_wall_clock_labor: bool = False
+    failed_passes: int = 0
 
     # ---- helpers ----
     def total_time_in_store_min(self) -> float:
         return (self.cumulative_internal_wait_min
                 + self.cumulative_external_wait_min
                 + self.cumulative_interaction_min)
+
+    def labor_minutes(self) -> float:
+        if self.use_wall_clock_labor and self.departure_time is not None:
+            arrival = self.physical_arrival if self.physical_arrival is not None else self.arrival_time
+            return max(0.0, (self.departure_time - arrival) * 60.0)
+        return self.total_time_in_store_min()
 
     def total_spend(self, sku_prices: Dict[str, float] = None) -> float:
         if self.unit_costs_by_sku:

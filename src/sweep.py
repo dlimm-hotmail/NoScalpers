@@ -17,6 +17,7 @@ def _flatten_grid(grid: dict) -> List[dict]:
 def run_sweep(sweep_cfg: dict) -> List[dict]:
     base = load_config()
     num_runs = int(sweep_cfg.get("num_runs", 20))
+    seed_start = int(sweep_cfg.get("seed_start", 0))
     combos = _flatten_grid(sweep_cfg["grid"])
     results = []
     for combo in combos:
@@ -24,7 +25,7 @@ def run_sweep(sweep_cfg: dict) -> List[dict]:
         cfg.update(combo)
         validate(cfg)
         agg = {}
-        for r in range(num_runs):
+        for r in range(seed_start, seed_start + num_runs):
             sim = run_one(cfg, seed=r)
             m = compute_metrics(sim["consumers"], sim["scalpers"],
                                 sim["skus"], cfg)

@@ -1,6 +1,6 @@
 import itertools
 import json
-from src.config import load_config, validate
+from src.config import load_config, validate, MODEL_FLAGS
 from src.simulation import run_one
 from src.metrics import compute_metrics
 from src.scalper_network import this_store_rate, displacement_factor
@@ -54,12 +54,9 @@ def apply_combo(base_cfg: dict, combo: dict) -> dict:
         cfg["total_qty_limit_enabled"] = True
         cfg["total_qty_limit"] = int(combo["total_qty_limit"])
 
-    if combo["tickets"] == "random":
-        cfg["ticket_distribution_mode"] = "random_time"
-        cfg["ticket_assignment"] = "random"
-    else:
-        cfg["ticket_distribution_mode"] = "arrival"
-        cfg["ticket_assignment"] = "sequential"
+    cfg["ticket_mode"] = combo["tickets"]
+    if cfg.get("physical_follower_admission", False):
+        cfg["ticket_window_end"] = 8 + 50 / 60 if combo["tickets"] == "random" else 9.0
 
     if combo["app_coupon_n"] is None:
         cfg["app_coupon_enabled"] = False
@@ -74,8 +71,9 @@ def apply_combo(base_cfg: dict, combo: dict) -> dict:
     return cfg
 
 
-def main():
+def screen(seed_start=100):
     base_cfg = load_config()
+    base_cfg.update(dict.fromkeys(MODEL_FLAGS, True))
     combos = valid_combinations()
     print(f"Screening {len(combos)} valid combinations x {SEEDS} seeds = {len(combos) * SEEDS} runs...")
 
@@ -86,13 +84,14 @@ def main():
         cfg = apply_combo(base_cfg, combo)
         validate(cfg)
         agg = {}
-        for s in range(SEEDS):
+        for s in range(seed_start, seed_start + SEEDS):
             sim = run_one(cfg, seed=s)
             m = compute_metrics(sim["consumers"], sim["scalpers"], sim["skus"], cfg)
             m["this_store_rate"] = this_store_rate(sim["scalpers"])
             m["displacement_factor"] = displacement_factor(cfg, m["this_store_rate"])
             per_scalper_hrs = m["scalper_hours"] / max(1, len(sim["scalpers"]))
             hourly_rate = m["scalper_profit"] / max(0.01, per_scalper_hrs)
+            m["scalp_dollar_per_hr"] = hourly_rate
             m["deterrence_fail_rate"] = 1.0 if hourly_rate < w_min else 0.0
             for k, v in m.items():
                 agg.setdefault(k, []).append(v)
@@ -101,9 +100,19 @@ def main():
         row.update({k: sum(vs) / len(vs) for k, vs in agg.items()})
         results.append(row)
 
-    with open("ram_screen_366.json", "w") as f:
+    return results
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--seed-start", type=int, default=100)
+    parser.add_argument("--output", default="ram_screen_366_heldout.json")
+    args = parser.parse_args()
+    results = screen(args.seed_start)
+    with open(args.output, "w") as f:
         json.dump(results, f, indent=2)
-    print("Saved results to ram_screen_366.json")
+    print(f"Saved results to {args.output}")
 
 
 if __name__ == "__main__":

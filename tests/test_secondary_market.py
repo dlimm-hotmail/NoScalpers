@@ -98,3 +98,47 @@ def test_multiple_demand_gets_one_purchase_per_wave():
                                  {"sku_prices": {"ETB": 100}}, ArrivalRng())
     assert [t["wave"] for t in result["trades"]] == [1, 2]
     assert customer.remaining_demand["ETB"] == 1
+
+
+def test_doubled_resale_pool_draws_fresh_wtp_for_original_and_additional_buyers():
+    class IndependentWtpRng(ArrivalRng):
+        def __init__(self):
+            super().__init__(draw=1)
+            self.wtp_draws = iter((1.1, 2.4))
+            self.uniform_calls = []
+
+        def uniform(self, low, high):
+            self.uniform_calls.append((low, high))
+            return next(self.wtp_draws)
+
+    rng = IndependentWtpRng()
+    original = buyer("original", 300, budget=200)
+    fulfilled = buyer("fulfilled", 300)
+    fulfilled.items_purchased["ETB"] = 1
+    consumers = [original, fulfilled]
+    cfg = {"sku_prices": {"ETB": 100}, "double_secondary_buyers": True}
+    result = run_secondary_market([seller("s", 150, qty=2)], consumers, cfg, rng)
+
+    assert result["secondary_original_buyers"] == 1
+    assert result["secondary_additional_buyers"] == 1
+    assert result["secondary_candidate_buyers"] == 2
+    assert rng.uniform_calls == [(1.0, 2.5), (1.0, 2.5)]
+    assert result["secondary_transactions"] == 1
+    assert result["trades"][0]["buyer"] == "secondary-buyer-0"
+    assert original.desperation_price == {"ETB": 300}
+    assert original.remaining_demand == {"ETB": 1}
+    assert original.items_purchased == {}
+    assert original.secondary_items_purchased == {}
+    assert len(consumers) == 2
+    assert run_secondary_market([seller("s2", 150)], consumers, cfg, rng) is result
+
+
+def test_doubled_resale_pool_can_clear_two_listings_with_independent_budgets():
+    cfg = {"sku_prices": {"ETB": 100}, "double_secondary_buyers": True}
+    customer = buyer("original", 0, budget=100)
+    result = run_secondary_market([seller("s", 100, qty=2)], [customer], cfg,
+                                  np.random.default_rng(0))
+    assert result["secondary_transactions"] == 2
+    assert len({trade["buyer"] for trade in result["trades"]}) == 2
+    assert customer.remaining_budget == 0
+    assert result["secondary_profit"] == pytest.approx(74)

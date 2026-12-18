@@ -3,10 +3,11 @@ import json
 import csv
 import hashlib
 import platform
+import math
 from collections import Counter
 import numpy as np
 from xlsxwriter import Workbook
-from src.config import load_config, validate
+from src.config import load_config, validate, MODEL_FLAGS
 from src.simulation import run_one
 from src.metrics import compute_metrics
 from src.scalper_network import this_store_rate
@@ -42,7 +43,7 @@ MENU_OPTIONS = [
 ]
 
 
-def apply_ram_profile(base_cfg: dict, combo: tuple) -> dict:
+def apply_ram_profile(base_cfg: dict, combo: tuple, profile_name=None) -> dict:
     spend_cap, per_sku, total_qty, ticket_mode, coupon_n, cooldown_min = combo[:6]
     cfg = dict(base_cfg)
     cfg["collusion_enabled"] = True
@@ -51,6 +52,11 @@ def apply_ram_profile(base_cfg: dict, combo: tuple) -> dict:
     cfg["wave_times_hours"] = [3.0, 5.0, 7.0, 9.0]
     cfg["app_coupon_exempt_skus"] = ["Single"]
     cfg["ticket_mode"] = ticket_mode
+    if cfg.get("physical_follower_admission", False):
+        if ticket_mode == "sequential":
+            cfg["ticket_window_end"] = 7.0 if profile_name in {MENU_OPTIONS[0][0], MENU_OPTIONS[1][0]} else 9.0
+        elif ticket_mode == "random":
+            cfg["ticket_window_end"] = 8.0 + 50.0 / 60.0
 
     cfg["spend_cap_enabled"] = spend_cap is not None
     if spend_cap is not None:
@@ -81,16 +87,16 @@ def apply_ram_profile(base_cfg: dict, combo: tuple) -> dict:
     return cfg
 
 
-def eval_30_seeds(base_cfg: dict, menu_items: list, raw_records=None, policy=None) -> dict:
+def eval_30_seeds(base_cfg: dict, menu_items: list, raw_records=None, policy=None, seed_start=0) -> dict:
     names = [m[0] for m in menu_items]
     combos = {m[0]: m[1] for m in menu_items}
     weights = [m[2] for m in menu_items]
 
     agg = {}
-    for s in range(SEEDS):
+    for s in range(seed_start, seed_start + SEEDS):
         pick_rng = np.random.default_rng(50_000 + s)
         chosen = str(pick_rng.choice(names, p=weights))
-        cfg = apply_ram_profile(base_cfg, combos[chosen])
+        cfg = apply_ram_profile(base_cfg, combos[chosen], chosen)
         validate(cfg)
 
         sim = run_one(cfg, seed=s)
@@ -101,8 +107,11 @@ def eval_30_seeds(base_cfg: dict, menu_items: list, raw_records=None, policy=Non
 
         sec = run_secondary_market(sim["scalpers"], sim["consumers"], cfg)
         total_profit = float(sec["secondary_profit"])
-        total_hours = sum(a.total_time_in_store_min() for a in sim["scalpers"]) / 60.0
+        total_hours = sum(a.labor_minutes() for a in sim["scalpers"]) / 60.0
         m["scalp_dollar_per_hr"] = (total_profit / total_hours) if total_hours > 0 else 0.0
+        legacy_hours = m["legacy_scalper_hours"]
+        m["legacy_scalp_dollar_per_hr"] = total_profit / legacy_hours if legacy_hours else 0.0
+        m["legacy_units_per_hr"] = sum(a.total_units() for a in sim["scalpers"]) / legacy_hours if legacy_hours else 0.0
         n_consumers = len(sim["consumers"])
         n_sentries = sum(1 for a in sim["scalpers"] if not getattr(a, "is_tumor", False))
         n_tumors = sum(1 for a in sim["scalpers"] if getattr(a, "is_tumor", False))
@@ -110,16 +119,93 @@ def eval_30_seeds(base_cfg: dict, menu_items: list, raw_records=None, policy=Non
         m["n_sentries"] = float(n_sentries)
         m["n_tumors"] = float(n_tumors)
         m["n_scalpers"] = float(n_sentries + n_tumors)
+        m["p_below_15"] = float(m["scalp_dollar_per_hr"] < 15.0)
+        m.update({"followers_" + key: value for key, value in sim["followers"].items()})
 
         if raw_records is not None:
             raw_records.append({"policy": policy or names[0], "seed": s,
                                 "selected_menu_option": chosen, "config": cfg,
                                 "metrics": dict(m), "secondary_market": sec,
-                                "queue_buildup": sim["queue_buildup"]})
+                                "queue_buildup": sim["queue_buildup"],
+                                "labor": [{"id": a.agent_id, "role": "follower" if getattr(a, "is_tumor", False) else "sentry",
+                                           "arrival": a.physical_arrival, "departure": a.departure_time,
+                                           "hours": a.labor_minutes() / 60, "profit": a.secondary_profit}
+                                          for a in sim["scalpers"]]})
         for k, v in m.items():
             agg.setdefault(k, []).append(v)
 
-    return {k: sum(vs) / len(vs) for k, vs in agg.items()}
+    return summarize(agg)
+
+
+def t_critical_95(df):
+    """Two-sided Student t critical value for integer degrees of freedom.
+
+    Integrate the transformed t density analytically via the cosine-power
+    recurrence, avoiding a new SciPy dependency for this reporting script.
+    """
+    def integral(angle):
+        power = df - 1
+        even, odd = angle, math.sin(angle)
+        for exponent in range(2, power + 1):
+            term = math.sin(angle) * math.cos(angle) ** (exponent - 1)
+            if exponent % 2:
+                odd = (term + (exponent - 1) * odd) / exponent
+            else:
+                even = (term + (exponent - 1) * even) / exponent
+        return odd if power % 2 else even
+
+    target = 0.95 * integral(math.pi / 2)
+    low, high = 0.0, math.pi / 2
+    for _ in range(60):
+        mid = (low + high) / 2
+        if integral(mid) < target:
+            low = mid
+        else:
+            high = mid
+    return math.sqrt(df) * math.tan((low + high) / 2)
+
+
+def summarize(agg):
+    result = {}
+    for key, values in agg.items():
+        values = np.asarray(values, dtype=float)
+        n = len(values)
+        mean = float(values.mean())
+        se = float(values.std(ddof=1) / math.sqrt(n)) if n > 1 else 0.0
+        half = t_critical_95(n - 1) * se if n > 1 else 0.0
+        result[key] = mean
+        result[key + "_se"] = se
+        result[key + "_ci95"] = [mean - half, mean + half]
+    return result
+
+
+def weighted_menu(raw):
+    """Form a weighted option conditional expectation within each common seed."""
+    weights = {name: weight for name, _, weight in MENU_OPTIONS}
+    by_seed = {}
+    for run in raw:
+        if run["policy"] in weights:
+            by_seed.setdefault(run["seed"], {})[run["policy"]] = run["metrics"]
+    agg = {}
+    for options in by_seed.values():
+        if set(options) != set(weights):
+            raise ValueError("Each seed must contain every RAM option")
+        for metric in options[next(iter(weights))]:
+            agg.setdefault(metric, []).append(sum(weights[name] * options[name][metric] for name in weights))
+    return summarize(agg), agg
+
+
+def add_vs_other_ci(summary, numerators, denominators):
+    """Paired delta-method t interval for the ratio of two sample means."""
+    x, y = np.asarray(numerators, dtype=float), np.asarray(denominators, dtype=float)
+    mean_y = float(y.mean())
+    ratio = float(x.mean()) / max(1e-6, mean_y)
+    summary["vs_other_pct"] = 100 * ratio
+    linearized = 100 * (x - ratio * y) / max(1e-6, mean_y)
+    se = float(linearized.std(ddof=1) / math.sqrt(len(x))) if len(x) > 1 else 0.0
+    half = t_critical_95(len(x) - 1) * se if len(x) > 1 else 0.0
+    summary["vs_other_pct_se"] = se
+    summary["vs_other_pct_ci95"] = [100 * ratio - half, 100 * ratio + half]
 
 
 COLUMNS = [
@@ -133,6 +219,7 @@ COLUMNS = [
     ("Units/Hr", "units_per_hr", ".2f"),
     ("Scalp$/Hr", "scalp_dollar_per_hr", ".2f"),
     ("VsOther%", "vs_other_pct", ".1f"),
+    ("P(<15)", "p_below_15", ".3f"),
     ("Revenue", "store_revenue", ".0f"),
 ]
 
@@ -151,30 +238,27 @@ def print_table(title: str, rows: dict, other_units_hr: float, other_dollar_hr: 
     print(sep)
 
 
-REPORT_COLUMNS = [("Scalp$/Hr", "scalp_dollar_per_hr", ".2f"),
-                  ("vs Other%", "vs_other_pct", ".1f"),
-                  ("Fulfill", "fulfillment_mean", ".3f"),
-                  ("ZeroRate", "fulfillment_zero_rate", ".3f"),
-                  ("ScalpShare", "scalper_share", ".3f"),
-                  ("Units/Hr", "units_per_hr", ".2f")]
+REPORT_COLUMNS = [c for c in COLUMNS if c[1] not in {"n_consumers", "n_sentries"}]
 
 
-def export_reports(table1, table2, raw, base_cfg):
+def export_reports(table1, table2, raw, base_cfg, seed_start=0):
     from src.queue_telemetry import export_queue_artifacts
     metadata = {
-        "seeds": list(range(SEEDS)), "fee_rate": base_cfg.get("fee_rate", 0.13),
+        "seeds": list(range(seed_start, seed_start + SEEDS)), "fee_rate": base_cfg.get("fee_rate", 0.13),
         "python_version": platform.python_version(), "numpy_version": np.__version__,
         "rng": "numpy PCG64; run seed plus independent collector stream; menu seed 50000 + run seed",
         "vs_other_definition": "100 * mean Scalp$/Hr / OtherStore mean Scalp$/Hr (100 = parity)",
         "fulfillment_definition": "Primary retail fulfillment; secondary acquisitions tracked separately",
         "profit_definition": "Realized sales: ask * (1 - fee_rate) - actual unit cost; unsold stock excluded",
-        "hours_definition": "Recorded service, external queue, and cooldown hours; pre-opening wait excluded",
+        "hours_definition": "Wall-clock departure minus physical arrival; legacy recorded service/wait/cooldown retained",
+        "ci_definition": "95% paired-seed Student t intervals; ratio index uses paired delta method",
+        "flags": {key: base_cfg.get(key, False) for key in MODEL_FLAGS},
         "menu_probabilities": {name: weight for name, _, weight in MENU_OPTIONS},
         "menu_realized_counts": dict(Counter(r["selected_menu_option"] for r in raw
                                               if r["policy"] == "COMBINED_RAM_MENU")),
         "source_sha256": {str(p): hashlib.sha256(p.read_bytes()).hexdigest()
-                          for p in sorted([*Path("src").glob("*.py"),
-                                           Path("generate_presentation_tables.py"), Path("config/base.yaml")])},
+                          for p in sorted([*Path(__file__).parent.joinpath("src").glob("*.py"),
+                                           Path(__file__), Path(__file__).parent / "config/base.yaml"])},
     }
     Path("presentation_tables_30seeds.json").write_text(json.dumps(
         {"table1": table1, "table2": table2, "metadata": metadata}, indent=2), encoding="utf-8")
@@ -187,7 +271,7 @@ def export_reports(table1, table2, raw, base_cfg):
         for r in raw:
             writer.writerow({k: r[k] for k in fields[:3]} | r["metrics"])
     md = ["# Reproducible 30-seed policy comparisons", "",
-          "Seeds 0-29. vs Other% is the dollar/hour index (OtherStore = 100%).",
+          f"Seeds {seed_start}-{seed_start + SEEDS - 1}. vs Other% is the dollar/hour index (OtherStore = 100%).",
           "Fulfill, ZeroRate, and ScalpShare describe primary retail allocation.", ""]
     tex = []
     def escape(text):
@@ -197,10 +281,11 @@ def export_reports(table1, table2, raw, base_cfg):
         md += ["## " + title, "", "| Policy | " + " | ".join(c[0] for c in REPORT_COLUMNS) + " |",
                "|---|" + "---:|" * len(REPORT_COLUMNS)]
         tex += [r"\begin{table}[ht]", r"\centering", r"\caption{" + title + "}",
-                r"\begin{tabular}{lrrrrrr}", r"\hline",
+                r"\begin{tabular}{l" + "r" * len(REPORT_COLUMNS) + "}", r"\hline",
                 "Policy & " + " & ".join(escape(c[0]) for c in REPORT_COLUMNS) + r" \\", r"\hline"]
         for name, metrics in table.items():
-            values = [format(metrics[key], spec) for _, key, spec in REPORT_COLUMNS]
+            values = [format(metrics[key], spec) + " [" + ", ".join(format(v, spec) for v in metrics[key+"_ci95"]) + "]"
+                      for _, key, spec in REPORT_COLUMNS]
             md.append("| " + " | ".join([name, *values]) + " |")
             tex.append(" & ".join([escape(name), *values]) + r" \\")
         md.append("")
@@ -209,18 +294,27 @@ def export_reports(table1, table2, raw, base_cfg):
     Path("presentation_tables_30seeds.tex").write_text("\n".join(tex), encoding="utf-8")
     print("\n".join(md))
     print("\n".join(tex))
-    baseline = next(r for r in raw if r["policy"] == "01_Baseline_No_Limit" and r["seed"] == 0)
+    baseline = next(r for r in raw if r["policy"] == "01_Baseline_No_Limit" and r["seed"] == seed_start)
     export_queue_artifacts(baseline["queue_buildup"])
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--seed-start", type=int, default=0)
+    parser.add_argument("--skip-xlsx", action="store_true")
+    parser.add_argument("--output-dir", default=None)
+    args = parser.parse_args()
+    if args.seed_start < 0:
+        parser.error("seed-start must be nonnegative")
     base_cfg = load_config()
+    base_cfg.update(dict.fromkeys(MODEL_FLAGS, True))
 
     raw_records = []
     t1_results = {}
     for label, combo in TABLE1_PROFILES.items():
         print(f"Table 1 -> {label} ({SEEDS} seeds)...")
-        t1_results[label] = eval_30_seeds(base_cfg, [(label, combo, 1.0)], raw_records, label)
+        t1_results[label] = eval_30_seeds(base_cfg, [(label, combo, 1.0)], raw_records, label, args.seed_start)
 
     other_u = t1_results["02_OtherStore_Sku2_Seq"]["units_per_hr"]
     other_d = t1_results["02_OtherStore_Sku2_Seq"]["scalp_dollar_per_hr"]
@@ -228,10 +322,21 @@ def main():
     t2_results = {}
     for label, combo, w in MENU_OPTIONS:
         print(f"Table 2 Component -> {label} ({SEEDS} seeds)...")
-        t2_results[f"{label} ({int(w*100)}%)"] = eval_30_seeds(base_cfg, [(label, combo, 1.0)], raw_records, label)
+        t2_results[f"{label} ({int(w*100)}%)"] = eval_30_seeds(base_cfg, [(label, combo, 1.0)], raw_records, label, args.seed_start)
 
     print(f"Table 2 Combined RAM Menu ({SEEDS} seeds)...")
-    t2_results["COMBINED_RAM_MENU (50% Seq / 35% Wv / 15% Rd)"] = eval_30_seeds(base_cfg, MENU_OPTIONS, raw_records, "COMBINED_RAM_MENU")
+    t2_results["COMBINED_RAM_MENU (50% Seq / 35% Wv / 15% Rd)"] = eval_30_seeds(base_cfg, MENU_OPTIONS, raw_records, "COMBINED_RAM_MENU", args.seed_start)
+
+    exact, exact_agg = weighted_menu(raw_records)
+    t2_results = {"EXACT_CRN_WEIGHTED_MENU": exact, **t2_results}
+    denominator = [r["metrics"]["scalp_dollar_per_hr"] for r in raw_records if r["policy"] == "02_OtherStore_Sku2_Seq"]
+    for name, summary in list(t1_results.items()) + list(t2_results.items()):
+        if name == "EXACT_CRN_WEIGHTED_MENU":
+            numerator = exact_agg["scalp_dollar_per_hr"]
+        else:
+            policy = name.split(" (")[0]
+            numerator = [r["metrics"]["scalp_dollar_per_hr"] for r in raw_records if r["policy"] == policy]
+        add_vs_other_ci(summary, numerator, denominator)
 
     tables = []
     for sheet_name, title, results in (
@@ -247,11 +352,18 @@ def main():
                        for label, metrics in results.items()],
         })
 
-    export_reports(t1_results, t2_results, raw_records, base_cfg)
-    import sys
-    if "--skip-xlsx" in sys.argv:
+    import os
+    output_dir = Path(args.output_dir or f"presentation_updated_seeds_{args.seed_start}_{args.seed_start+SEEDS-1}")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    original_dir = Path.cwd()
+    try:
+        os.chdir(output_dir)
+        export_reports(t1_results, t2_results, raw_records, base_cfg, args.seed_start)
+    finally:
+        os.chdir(original_dir)
+    if args.skip_xlsx:
         return
-    output = Path(f"presentation_tables_{SEEDS}seeds.xlsx")
+    output = output_dir / f"presentation_tables_{SEEDS}seeds.xlsx"
     with Workbook(output) as workbook:
         title_format = workbook.add_format({"bold": True})
         header_format = workbook.add_format({"bold": True, "bg_color": "#16354A",

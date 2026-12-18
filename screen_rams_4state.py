@@ -71,7 +71,7 @@ def eval_combo(base_cfg: dict, spend_cap, per_sku, total_qty,
         m["units_per_hr"] = this_store_rate(sim["scalpers"])
 
         # True net secondary-market dollar profit per scalper-hour
-        total_hours = sum(a.total_time_in_store_min() for a in sim["scalpers"]) / 60.0
+        total_hours = sum(a.labor_minutes() for a in sim["scalpers"]) / 60.0
         total_profit = sum(getattr(a, "secondary_profit", 0.0) for a in sim["scalpers"])
         m["scalp_dollar_per_hr"] = (total_profit / total_hours) if total_hours > 0 else 0.0
 

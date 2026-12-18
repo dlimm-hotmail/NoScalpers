@@ -7,6 +7,10 @@ from src.types import Sku
 
 BASE_PATH = "config/base.yaml"
 SINGLES_PRICE = 4.99
+MODEL_FLAGS = (
+    "use_wall_clock_labor", "physical_follower_admission", "exit_on_failed_pass",
+    "enforce_store_close", "fee_based_tier2",
+)
 MIN_CITY_POPULATION = 20_000
 MAX_CITY_POPULATION = 9_000_000
 

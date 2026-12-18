@@ -156,6 +156,8 @@ def run_one(cfg: dict, seed: int):
     skus_by_id = {s.sku_id: s for s in skus}
     open_h = float(cfg["store_open_hour"])
     interaction = float(cfg.get("interaction_time_min", 1))
+    enforce_close = bool(cfg.get("enforce_store_close", False))
+    closing_time = (float(cfg["store_close_hour"]) - open_h) * 60.0
 
     supply_snapshot = {s.sku_id: s.supply for s in skus}
     agents = _sample_line(cfg, rng, supply_snapshot)
@@ -185,6 +187,12 @@ def run_one(cfg: dict, seed: int):
 
         if t_mode == "none":
             # No ticketing: all tumors show up and inherit sentry's arrival (n+1 cut)
+            a.arrival_time = a.sentry_arrival
+            a.effective_arrival = a.sentry_arrival
+            active_agents.append(a)
+
+        elif cfg.get("physical_follower_admission", False) and t_mode in ("sequential", "random"):
+            # Draw physical arrivals for every mobilized follower; retain late entrants.
             a.arrival_time = a.sentry_arrival
             a.effective_arrival = a.sentry_arrival
             active_agents.append(a)
@@ -239,10 +247,15 @@ def run_one(cfg: dict, seed: int):
             late_arrival = float(rng.integers(51, 55)) / 6.0
             a.physical_arrival = a.ticket_arrival if t_mode == "waves" else late_arrival
             a.arrival_time = a.physical_arrival
+            if cfg.get("physical_follower_admission", False) and t_mode in ("sequential", "random"):
+                a.ticket_arrival = a.physical_arrival
+                if t_mode == "random" or a.physical_arrival > ticket_hour:
+                    a.effective_arrival = a.physical_arrival
         else:
             a.physical_arrival = a.arrival_time
     from src.queue_telemetry import queue_buildup
-    queue_series = queue_buildup(active_agents)
+    physical_only = cfg.get("physical_follower_admission", False) and t_mode == "waves"
+    queue_series = queue_buildup(active_agents, physical_only=physical_only)
     # Shuffle before stable time sorting, so same-slot unrelated arrivals have
     # uniform order. Reserved cohorts remain directly behind their sentry.
     rng.shuffle(active_agents)
@@ -305,11 +318,24 @@ def run_one(cfg: dict, seed: int):
         wave_buckets["after_open"].sort(key=lambda a: a.enter_time)
         pending = ordered + wave_buckets["after_open"]
 
+    for a in active_agents:
+        a.use_wall_clock_labor = bool(cfg.get("use_wall_clock_labor", False))
+
+    followers = [a for a in scalpers if getattr(a, "is_tumor", False)]
+    ticketed = [a for a in followers if t_mode != "none" and a.enter_time < 0]
+    follower_stats = {
+        "mobilized": sum(getattr(a, "is_tumor", False) for a in agents) if collusion else 0,
+        "active": len(followers),
+        "ticketed": len(ticketed),
+        "back": sum(a.enter_time >= 0 for a in followers) if t_mode != "none" else 0,
+        "position_sum": sum(i for i, a in enumerate(pending, 1) if getattr(a, "is_tumor", False)),
+    }
+
     waitlist = Waitlist()
     current_time = 0.0
     pi = 0
     step = 0
-    while pi < len(pending) or not waitlist.is_empty():
+    while (pi < len(pending) or not waitlist.is_empty()) and (not enforce_close or current_time < closing_time):
         step += 1
         while pi < len(pending) and pending[pi].enter_time <= current_time:
             waitlist.add(pending[pi], current_time)
@@ -335,7 +361,12 @@ def run_one(cfg: dict, seed: int):
                     print("    [BREAKING OUT OF LOOP]")
                 break
             current_time = max(current_time, min(candidates))
+            if enforce_close:
+                current_time = min(current_time, closing_time)
             continue
+        if enforce_close and current_time + interaction > closing_time:
+            current_time = closing_time
+            break
         # ---- only now is agent guaranteed non-None ----
         prev = dict(agent.items_purchased)
 
@@ -353,6 +384,7 @@ def run_one(cfg: dict, seed: int):
         if agent.total_time_in_store_min() > agent.patience_ceiling_min:
             waitlist.remove(agent)
             agent.exited = True
+            agent.departure_time = open_h + current_time / 60.0
             continue
 
         # 3. Process the turn
@@ -401,6 +433,7 @@ def run_one(cfg: dict, seed: int):
 
         agent.cumulative_interaction_min += interaction
         agent.turns_completed += 1
+        agent.failed_passes += int(total_this_turn == 0)
         current_time += interaction
 
         # 4. Re-enter (stay in place, set gate timer) or exit
@@ -419,7 +452,8 @@ def run_one(cfg: dict, seed: int):
                         can_progress = True
                         break
 
-        if agent.still_wants() and can_progress and \
+        if (not cfg.get("exit_on_failed_pass", False) or total_this_turn > 0) and \
+           agent.still_wants() and can_progress and \
            agent.total_time_in_store_min() <= agent.patience_ceiling_min:
             # Step aside: remove from current position, re-append at the back.
             # The queue wait behind the other customers IS the primary friction;
@@ -437,10 +471,18 @@ def run_one(cfg: dict, seed: int):
             if cfg.get("debug_service_order", False):
                 print(f"    [AFTER REMOVE] after={[a.agent_id for a in waitlist._q]}")
             agent.exited = True
+            agent.departure_time = open_h + current_time / 60.0
+
+    if enforce_close:
+        for agent in active_agents:
+            if agent.departure_time is None:
+                agent.departure_time = max(agent.physical_arrival, open_h + current_time / 60.0)
+                agent.exited = True
 
     from src.secondary_market import run_secondary_market
     secondary = run_secondary_market(scalpers, consumers, cfg, rng=rng)
     return {"consumers": consumers, "scalpers": scalpers, "skus": skus,
             "final_clock": current_time, "active_rams": active_rams,
             "secondary_market": secondary, "queue_buildup": queue_series,
-            "service_order": [a.agent_id for a in pending], "config": cfg}
+            "service_order": [a.agent_id for a in pending], "config": cfg,
+            "followers": follower_stats}

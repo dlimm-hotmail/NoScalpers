@@ -38,7 +38,8 @@ def compute_metrics(consumers, scalpers, skus, cfg):
 
     # ---- scalper extraction ----
     scalper_units = sum(_included(a.items_purchased) for a in scalpers)   # << changed
-    scalper_hours = sum(a.total_time_in_store_min() for a in scalpers) / 60.0
+    scalper_hours = sum(a.labor_minutes() for a in scalpers) / 60.0
+    legacy_hours = sum(a.total_time_in_store_min() for a in scalpers) / 60.0
     resale = run_secondary_market(scalpers, consumers, cfg)
 
     # ---- store revenue (keep Singles: throughput) ----
@@ -57,6 +58,9 @@ def compute_metrics(consumers, scalpers, skus, cfg):
         "scalper_profit": resale["secondary_profit"] / len(scalpers) if scalpers else 0.0,
         "scalper_share": scalper_units / max(1, total_supply),            # filtered
         "scalper_hours": scalper_hours,
+        "legacy_scalper_hours": legacy_hours,
+        "failed_scalper_passes": sum(a.failed_passes for a in scalpers),
+        "failed_passes": sum(a.failed_passes for a in consumers + scalpers),
         "store_revenue": revenue,
         "units_sold": full_supply - sum(s.remaining for s in skus),       # full (throughput)
     }

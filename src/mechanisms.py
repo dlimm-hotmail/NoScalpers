@@ -107,9 +107,12 @@ def next_unit_price_and_limit(agent: Agent, sku_id: str, base_msrp: float,
             return tier2_price, 0
     else:
         # Marginal check: scalper only buys if this specific unit yields positive net profit
-        tx_cost = float(cfg.get("scalper_transaction_cost", 8.0))
         expected_resale = base_msrp * (1.0 + agent.markup)
-        if (expected_resale - tier2_price - tx_cost) <= 0.0:
+        if cfg.get("fee_based_tier2", False):
+            net_resale = expected_resale * (1.0 - float(cfg.get("fee_rate", 0.13)))
+        else:
+            net_resale = expected_resale - float(cfg.get("scalper_transaction_cost", 8.0))
+        if net_resale - tier2_price <= 0.0:
             return tier2_price, 0
 
     return tier2_price, m_total - already_bought

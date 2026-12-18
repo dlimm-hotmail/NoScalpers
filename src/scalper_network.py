@@ -5,7 +5,7 @@ from src.types import Agent
 def this_store_rate(scalpers: List[Agent]) -> float:
     """Units acquired per person-hour invested AT THIS STORE."""
     total_units = sum(a.total_units() for a in scalpers)
-    total_hours = sum(a.total_time_in_store_min() for a in scalpers) / 60.0
+    total_hours = sum(a.labor_minutes() for a in scalpers) / 60.0
     if total_hours <= 0:
         return 0.0
     return total_units / total_hours
@@ -25,9 +25,9 @@ def acquisition_curve(scalpers: List[Agent]) -> List[tuple]:
     Uses total store-time per agent as the x-axis proxy."""
     pts = []
     cum_hours = 0.0
-    for a in sorted(scalpers, key=lambda x: x.total_time_in_store_min()):
-        cum_hours += a.total_time_in_store_min() / 60.0
+    for a in sorted(scalpers, key=lambda x: x.labor_minutes()):
+        cum_hours += a.labor_minutes() / 60.0
         pts.append((cum_hours, sum(b.total_units() for b in scalpers
-                                   if b.total_time_in_store_min()
-                                   <= a.total_time_in_store_min())))
+                                   if b.labor_minutes()
+                                   <= a.labor_minutes())))
     return pts

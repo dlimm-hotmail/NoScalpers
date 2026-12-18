@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import numpy as np
 from src.types import Agent
+from src.distributions import sample_desperation
 
 @dataclass
 class Listing:
@@ -38,14 +39,42 @@ def run_secondary_market(scalpers, consumers, cfg, rng=None):
         buyer.remaining_budget = max(0.0, buyer.budget - buyer.total_spend(cfg["sku_prices"]))
         buyer.remaining_demand = {sku: max(0, qty - buyer.items_purchased.get(sku, 0))
                                   for sku, qty in buyer.desired.items()}
+    interested_buyers = [
+        buyer for buyer in consumers
+        if any(buyer.remaining_demand.get(sku, 0) > 0 for sku in books)
+    ]
+    market_buyers = list(interested_buyers)
+    if cfg.get("double_secondary_buyers", False):
+        # One additional resale-only customer per original interested customer.
+        # Mirror unmet demand and available cash, then draw each customer's WTP independently.
+        for index, buyer in enumerate(interested_buyers):
+            market_buyers.append(Agent(
+                agent_id=f"secondary-buyer-{index}",
+                agent_type="consumer",
+                consumer_type=buyer.consumer_type,
+                remaining_budget=buyer.remaining_budget,
+                remaining_demand=dict(buyer.remaining_demand),
+            ))
+        willingness = {
+            buyer.agent_id: sample_desperation(
+                rng, {sku: qty for sku, qty in buyer.remaining_demand.items() if sku in books}, cfg
+            )
+            for buyer in market_buyers
+        }
+    else:
+        willingness = {buyer.agent_id: buyer.desperation_price for buyer in market_buyers}
+
     result = {"secondary_revenue": 0.0, "secondary_profit": 0.0,
+              "secondary_original_buyers": len(interested_buyers),
+              "secondary_additional_buyers": len(market_buyers) - len(interested_buyers),
+              "secondary_candidate_buyers": len(market_buyers),
               "secondary_transactions": 0, "secondary_skus_matched": 0,
               "secondary_wave1_transactions": 0, "secondary_wave2_transactions": 0,
               "secondary_repriced": 0, "clearing_hour": 16.0, "trades": []}
     # Stable SKU order avoids dependence on Python's randomized hash seed.
     for sku in sorted(books):
         listings = books[sku]
-        buyers = [b for b in consumers if b.remaining_demand.get(sku, 0) > 0]
+        buyers = [b for b in market_buyers if b.remaining_demand.get(sku, 0) > 0]
         if buyers:
             result["secondary_skus_matched"] += 1
         for wave in (1, 2):
@@ -57,7 +86,7 @@ def run_secondary_market(scalpers, consumers, cfg, rng=None):
                     break
                 listing = listings[0]
                 ask = listing.ask_price
-                if (buyer.desperation_price.get(sku, cfg["sku_prices"][sku]) < ask
+                if (willingness[buyer.agent_id].get(sku, cfg["sku_prices"][sku]) < ask
                         or buyer.remaining_budget < ask):
                     continue
                 gain = ask * (1 - fee) - listing.acquisition_cost

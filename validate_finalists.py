@@ -145,7 +145,7 @@ def evaluate_policy(base_cfg: dict, profile_names: list, weights=None, seeds: in
 
         # Inside evaluate_policy in validate_finalists.py:
         m = compute_metrics(sim["consumers"], sim["scalpers"], sim["skus"], cfg)
-        total_hours = sum(a.total_time_in_store_min() for a in sim["scalpers"]) / 60.0
+        total_hours = sum(a.labor_minutes() for a in sim["scalpers"]) / 60.0
         total_profit = sum(getattr(a, "secondary_profit", 0.0) for a in sim["scalpers"])
         m["scalper_profit_per_hr"] = (total_profit / total_hours) if total_hours > 0 else 0.0
         m["this_store_rate"] = this_store_rate(sim["scalpers"])

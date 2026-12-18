@@ -138,3 +138,6 @@ wave_times_hours: [3.0, 5.0, 7.0, 9.0]
 fee_rate: 0.13
 reprice_prob: 0.80
 undercut_step: 1.00
+
+# Add one resale-only buyer for each collector with unmet demand for a listed SKU.
+double_secondary_buyers: true

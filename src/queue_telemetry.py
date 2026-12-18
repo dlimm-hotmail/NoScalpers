@@ -3,7 +3,7 @@ STATES = ("Scalper_Sentry", "Parasite_Shadow", "Parasite_Corporeal",
           "Hardcore", "Enthusiast", "Budget")
 
 
-def queue_buildup(agents):
+def queue_buildup(agents, physical_only=False):
     rows = []
     for slot in range(6, 55):
         hour = slot / 6.0
@@ -11,7 +11,7 @@ def queue_buildup(agents):
                **dict.fromkeys(STATES, 0)}
         for agent in agents:
             if getattr(agent, "is_tumor", False):
-                if agent.sentry_arrival <= hour:
+                if (agent.physical_arrival if physical_only else agent.sentry_arrival) <= hour:
                     state = ("Parasite_Corporeal" if agent.physical_arrival <= hour
                              else "Parasite_Shadow")
                     row[state] += 1
